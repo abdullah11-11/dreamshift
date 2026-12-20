@@ -11,7 +11,7 @@ way to give agents website logins (the server browser loads no password manager 
 Code: `server/sitelogins.ts` (tiers, approvals, the in-memory secrets), `server/loginflow.ts` (what the tools do),
 `server/loginfill.ts` (the fill over CDP), `server/onepass.ts` (the `op` CLI, TOTP), `server/sealed.ts` (sealed
 tokens), `server/routes/sitelogins.ts` (setup API), the phone half in `server/mobile.ts` (`/api/vault/logins/…`) and
-`ios/Taskdesk/WebLogins.swift`, approvals on the Mac in `server/loginsonmac.ts` (server) + `server/loginsmac.ts` and
+`ios/Dreamshift/WebLogins.swift`, approvals on the Mac in `server/loginsonmac.ts` (server) + `server/loginsmac.ts` and
 `native/loginskey.swift` (Mac), the setup in `scripts/logins-setup.ts`, `op` on the server from
 `scripts/install-op.sh`. Bitwarden and KeePassXC: "Other password managers" below. Tests: `server/sitelogins.test.ts`,
 `server/loginsmac.test.ts`, `server/pwmanagers.test.ts`.
@@ -184,7 +184,7 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
   secrets (username, password, TOTP secret) stay in the service's memory, for 2 hours (`minutes` per person,
   default 120), for that chat and those sites. A new site or another chat asks again.
 - End now (on the phone, or in the app: Settings › Passwords and keys › Website logins now, ⌫ there, or ⌘K "End
-  now: …"), the end of the time, or a restart forget them. Deny is final for that request. End now in the app works
+  now: …"), the end of the time, a change to that item, or a restart forget them. Deny is final for that request. End now in the app works
   without the phone: ending only takes rights away, so the person's own browser or desktop app may do it (never an
   agent: `POST /api/approvals/end` refuses them). The same list exists for protected connectors (Connectors › Account
   access now) and Computer guard grants (Your computer › Computer access now); a computer grant ended in the app
@@ -211,7 +211,7 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
     dialog is replaced, the phone shows the new command, and an approval signed for the old text is refused. A
     one-job ("every time") approval covers only the command it showed.
   - Every kind keeps at most 10 open requests per chat (a new one closes the oldest, `endedBy: replaced`); logins,
-    cards and SMS codes also take at most 4 new requests per chat in 10 minutes.
+    cards and SMS codes also take at most 4 new requests per chat in 10 minutes that the person did not approve (when none of those is still open, the refusal says in how many minutes the chat may ask again).
   - At start, Dreamshift closes the open requests of chats that are gone or archived (unless a schedule of the chat
     still runs) and Mac guard requests for a Mac that is no longer paired (`closeAtStart` in
     `server/taskapprovals.ts`).
@@ -236,7 +236,7 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
 ## Sealed tokens
 
 Every vault token that is stored on the server for a device (never in the clear) is sealed with the same ECIES on
-every end: `server/sealed.ts` (server, Mac setup, the Mac's companion share), `ios/Taskdesk/Sealing.swift` (iPhone),
+every end: `server/sealed.ts` (server, Mac setup, the Mac's companion share), `ios/Dreamshift/Sealing.swift` (iPhone),
 `android/.../secure/Crypto.kt` (Android) and `native/loginskey.swift` (the Mac's Touch ID helper, opens only).
 
 - Ephemeral P-256 key → ECDH with the recipient's key (iPhone/Android Keystore or Secure Enclave, the Mac's Secure
@@ -258,7 +258,7 @@ every end: `server/sealed.ts` (server, Mac setup, the Mac's companion share), `i
   device opens an approval's boxes only as `release` and its own tokens only as `keep`; a box sealed for the other
   purpose fails its GCM tag. This holds also for a vault the phone has never seen (a new phone, a reinstall), where
   the phones' memory of item vaults (`ItemVaults`, "One item per approval") cannot help. The Mac opens only `release` boxes (it keeps its item tokens in its Keychain, unsealed).
-- Tests: `server/sealed.test.ts`, `ios/TaskdeskTests/SealingTests.swift` and `android/.../CryptoTest.kt` open the
+- Tests: `server/sealed.test.ts`, `ios/DreamshiftTests/SealingTests.swift` and `android/.../CryptoTest.kt` open the
   same boxes, `server/sealed.cases.json` (made once by `scripts/sealed-cases.ts` with a throwaway key), each for its
   own purpose only, and refuse a box of before.
 - Boxes of before (v 1, AAD `taskdesk-logins/v1/<person>/<vault>`, from older builds) are not read any
@@ -592,7 +592,7 @@ There is no step of its own: the one pairing covers both (the older "Add this Ma
   either, any agent could run commands on the Mac and replace the helper with one that holds a plain key and approves
   without Touch ID. Such a Mac is neither asked nor can it approve, and unpairing (Turn Mac guard off on the iPhone)
   removes the Mac's logins key and its sealed copies on the server.
-- The pairing (`server/macguardsig.ts` `pairCode`/`pairCommit`, the same in `ios/Taskdesk/MacGuard.swift`), commit
+- The pairing (`server/macguardsig.ts` `pairCode`/`pairCommit`, the same in `ios/Dreamshift/MacGuard.swift`), commit
   then reveal:
   1. The phone makes a fresh 16-byte nonce and sends only a commitment, `SHA-256("taskdesk-pair/v2/commit\n" + phone
      key + "\n" + nonce)` (`POST /api/vault/mac/pair/begin` → `guard-pair-begin`). The Mac keeps it (one at a time,
@@ -642,7 +642,7 @@ There is no step of its own: the one pairing covers both (the older "Add this Ma
 Code: `server/itemlogins.ts` (the shared texts and checks), `server/itemsonmac.ts` (the server's half),
 `server/macitemlogins.ts` (the Mac's half), `server/vaultops.cjs` (reading and writing 1Password through the official
 SDK, the one piece of code the Mac and the iPhone both run), `server/vaultsdk.ts` (the Mac's SDK clients), the iPhone
-in `ios/Taskdesk/WebLogins.swift` and `ios/Taskdesk/OnePassword.swift`, the helper's `confirm` and `token-*` commands in
+in `ios/Dreamshift/WebLogins.swift` and `ios/Dreamshift/OnePassword.swift`, the helper's `confirm` and `token-*` commands in
 `native/loginskey.swift`. Tests `server/itemlogins.test.ts`.
 
 The problem it solves: an on-request vault hands the server the whole vault's token for the seconds of an approval, so
@@ -767,9 +767,12 @@ which the extension in the person's own Chrome does not reach as targets of thei
   isolated world there. Inside each frame the function checks its own address and the top page's
   (`location.ancestorOrigins`, all https, the top on the site, and every frame in between on the site or a processor: a third-party frame on the shop's page never gets the card; a checkout hosted by another company inside the shop opens as its own top page and is approved for its own site) again. Fields by `autocomplete` (cc-name, cc-number,
   cc-exp, cc-exp-month/-year, cc-csc, postal-code, address-line1, address-level2) and then by name/id/placeholder/
-  data attributes (Stripe, Braintree, Adyen, Recurly); a field with any other `autocomplete` (tel, email, one-time-code)
-  never gets card data, and a bare "number" counts only inside a processor's frame. MM/YY or MM/YYYY in one field, month and year as fields or
-  selects. A field that formats its value away or takes only real typing gets the digits typed (`Input.insertText`).
+  data attributes (Stripe, Braintree, Adyen, Recurly); a field with any other `autocomplete` (address-line2,
+  address-level1, tel, email, organization, one-time-code) never gets card data, a bare "number" counts only inside a
+  processor's frame and never next to address words (apartment, suite, unit, line, street, …), and the number and code
+  go only into a text-like input long enough for them. MM/YY or MM/YYYY in one field, month and year as fields or
+  selects. A field that formats its value away or takes only real typing gets the digits typed (`Input.insertText`),
+  after select all and Backspace as real keys, so the text replaces what the field had (never in front of or after it); checked after typing and typed once more after a short pause when it still does not hold the value. The fill turns on focus emulation for its own sessions, so a tab without focus (another tab in front, a busy machine) still takes the typing.
   A billing address block (Stripe's Address Element and the like: `billing name`, a `country` select matched by code or
   name, an address search combobox) is filled the same way; address, ZIP, city and name that a combobox threw away are
   typed with the focus in the field itself, so a page's keyboard shortcuts (x.com) never see the keys.
@@ -928,6 +931,20 @@ a vault is read differs:
 
 Tests: `server/pwmanagers.test.ts` (tokens, the parsers, a fake `bw` that fails on a secret in argv, a real `.kdbx`
 through keepassxc-cli, the logins flow on a Bitwarden vault).
+
+## Connect a password manager step by step
+
+The person sees these guides as "Step by step" under the Connect form (web, iPhone, Android, translated), and the agent
+leads the person through connecting 1Password, Bitwarden / Vaultwarden or KeePassXC with the same guides in
+`server/pwguides.ts` (`connectGuides` of `GET /api/passwords`; the Passwords setup item and `login_list` point there).
+Each guide has what the person needs, the steps in their order, the pitfalls and links, plus shared rules (one step
+per card, never a credential in the chat, `login_list` as the check). The order matters most in 1Password: a new vault
+of its own first (a service account can never get the built-in Private, Personal or Employee vault, nor a family's
+default Shared vault), then the logins moved or copied into it, then the read-only service account for that vault (its
+vaults cannot change after it is made), then the token into Dreamshift. Bitwarden: best a separate agents account in a
+free organization with one collection (the member must be confirmed; items moved into an organization cannot move
+back), an EU account needs the server field. KeePassXC: best a separate `.kdbx` with a password (no hardware key), the
+file on the server, the group name exact. Change the guides there when a manager changes its menus.
 
 ## Setup (once per person)
 

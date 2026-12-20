@@ -20,6 +20,7 @@ import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 import { serverTextIn } from '../web/i18n/server.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** `names`: how each allowed user is called ("Ada"), shown next to their id in Settings. `dms`: each allowed user's
  *  direct message and the last message handled there. */
@@ -409,16 +410,24 @@ async function onMessage(person: string | null, token: string, msg: Message) {
   if (who === 'joined') return say(person, ownWords(person, 'Linked. This chat is your Dreamshift agent now. Write to start. /help shows the commands.'), [], { via: discordChannel });
   let audio: Buffer | undefined;
   const got: string[] = [];
+  // A file that cannot be loaded never takes the message and its text with it.
+  let lost = false;
   for (const a of msg.attachments ?? []) {
-    if (!a.url || (a.size ?? 0) > 100_000_000) continue;
-    // Attachments are on Discord's CDN only; anything else is not fetched.
-    if (!/^https:\/\/(cdn|media)\.discordapp\.(com|net)\//.test(a.url) && !process.env.TASKDESK_DISCORD_API) continue;
-    const r = await fetch(a.url);
-    if (!r.ok) continue;
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (!audio && (msg.flags ?? 0) & VOICE_FLAG) audio = buf;
-    else got.push(saveFile(buf, a.filename ?? `discord-${a.id}`, 'dc', person));
+    try {
+      if ((a.size ?? 0) > 100_000_000) throw new Error('over 100 MB');
+      // Attachments are on Discord's CDN only; anything else is not fetched.
+      if (!a.url || (!/^https:\/\/(cdn|media)\.discordapp\.(com|net)\//.test(a.url) && !process.env.TASKDESK_DISCORD_API)) throw new Error("not on Discord's CDN");
+      const r = await fetch(a.url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (!audio && (msg.flags ?? 0) & VOICE_FLAG) audio = buf;
+      else got.push(saveFile(buf, a.filename ?? `discord-${a.id}`, 'dc', person));
+    } catch (e) {
+      console.error(`[discord] ${keyOf(person)}: a file did not load: ${(e as Error).message}`);
+      lost = true;
+    }
   }
+  if (lost) void say(person, ownWords(person, '⚠️ Dreamshift could not load a file from your message (files up to 100 MB).'), [], { via: discordChannel });
   await inbound(person, 'discord', {
     text: asCommand(text),
     audio,
@@ -510,7 +519,7 @@ async function onInteraction(person: string | null, token: string, it: Interacti
 
 /** Buttons in rows of five (Discord's limit), at most five rows. */
 function buttons(choices: { label: string }[], card?: string) {
-  const all = choices.slice(0, 25).map((c, n) => ({ type: 2, style: 2, custom_id: card ? `${card}:${n + 1}` : String(n + 1), label: `${n + 1}. ${c.label}`.slice(0, 80) }));
+  const all = choices.slice(0, 25).map((c, n) => ({ type: 2, style: 2, custom_id: card ? `${card}:${n + 1}` : String(n + 1), label: clip(`${n + 1}. ${c.label}`, 80) }));
   const rows = [];
   for (let i = 0; i < all.length; i += 5) rows.push({ type: 1, components: all.slice(i, i + 5) });
   return rows;

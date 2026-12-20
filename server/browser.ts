@@ -98,6 +98,20 @@ export function chromeMajor(bin: string): number | null {
   }
 }
 
+/** A GPU render node (/dev/dri/renderD*): without one Chrome has no hardware WebGL. */
+export function hasGpu(dir = '/dev/dri'): boolean {
+  try {
+    return fs.readdirSync(dir).some((f) => f.startsWith('renderD'));
+  } catch {
+    return false;
+  }
+}
+
+/** WebGL on a Linux server without a GPU (Xvfb or headless): SwiftShader, as in cfsolve.ts. Without it
+ * getContext('webgl') is null and maps and other WebGL pages never render. A Mac or a Linux host with a GPU keeps it. */
+export const webglArgs = (platform: NodeJS.Platform = process.platform, gpu = hasGpu()): string[] =>
+  platform === 'linux' && !gpu ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
+
 /** The system the server browser shows itself as: linux (the real one) or mac (TASKDESK_BROWSER_OS=mac, uapersona.ts). */
 export const browserOs = (env: NodeJS.ProcessEnv = process.env): 'mac' | 'linux' => (/^(mac|macos|darwin)$/i.test(env.TASKDESK_BROWSER_OS?.trim() ?? '') ? 'mac' : 'linux');
 
@@ -177,6 +191,7 @@ export class ServerBrowser {
       // Lets Dreamshift load its live video extension over the pipe (livevideo.ts; Chrome ignores --load-extension).
       // Agents cannot use it: cdpmux.ts refuses Extensions.* from them.
       '--enable-unsafe-extension-debugging',
+      ...webglArgs(),
       // The live view's video: Dreamshift's own extension may capture the viewed tab without a click (livevideo.ts).
       ...liveVideoArgs(),
       ...(this.version ? [`--user-agent=${desktopUA(this.version)}`] : []),
@@ -2548,7 +2563,7 @@ export async function importLogin(mux: CdpMux, body: ImportBody): Promise<Import
   // browser and IP, and here they only make the site's check loop (the server earns its own, cfsolve.ts).
   const cookies = cookiesForSite(raw, site).filter((c) => !isCloudflareCookie(c.name));
   const storage = storageForSite(Array.isArray(body.storage) ? (body.storage as StorageEntry[]) : [], site);
-  if (!cookies.length && !storage.length) throw new Error(`Nothing for ${site} came along: sign in to ${site} first (the Dreamshift Chrome on the Mac, or the Dreamshift app on the phone), then send again.`);
+  if (!cookies.length && !storage.length) throw new Error(`Nothing for ${site} came along: sign in to ${site} first (the Dreamshift Chrome on your computer, or the phone app), then send again.`);
   const { client, cdp } = await mux.caller();
   try {
     if (cookies.length) {

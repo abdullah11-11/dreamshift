@@ -654,7 +654,8 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         val r = kotlinx.serialization.json.Json.parseToJsonElement(a.call("/api/site-logins/vault", "POST", mapOf("name" to name, "account" to account, "tier" to "free", "manager" to manager, "fields" to fields), long = true)).jsonObject["vault"]?.jsonObject
         val shown = r?.get("name")?.jsonPrimitive?.contentOrNull ?: name
         load()
-        return Note(true, tr("{name} added: {n} logins agents can use.", "name" to shown, "n" to (r?.get("items")?.jsonPrimitive?.intOrNull ?: 0)))
+        val n = r?.get("items")?.jsonPrimitive?.intOrNull ?: 0
+        return Note(true, if (n == 1) tr("{name} added: 1 login agents can use.", "name" to shown) else tr("{name} added: {n} logins agents can use.", "name" to shown, "n" to n))
     }
 
     /** Adds a vault on this phone (no computer paired): the token sealed to this phone's key; for a free vault also a
@@ -674,7 +675,13 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         var text = tr("{name} is added.", "name" to name)
         if (!free) {
             val (n, failed) = Approve.sendList(a, app, logins.person, slug, name, t)
-            text = if (failed == null) tr("{name} is added: {n} logins.", "name" to name, "n" to n) else tr("{name} is added: {n} logins, some not read yet.", "name" to name, "n" to n)
+            // One login says so in the singular, as on the iPhone (WebLogins' AddVaultSheet).
+            text = when {
+                failed == null && n == 1 -> tr("{name} is added: 1 login.", "name" to name)
+                failed == null -> tr("{name} is added: {n} logins.", "name" to name, "n" to n)
+                n == 1 -> tr("{name} is added: 1 login, some not read yet.", "name" to name)
+                else -> tr("{name} is added: {n} logins, some not read yet.", "name" to name, "n" to n)
+            }
         }
         load()
         return Note(true, text)
@@ -786,7 +793,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
                 val r = json.decodeFromString(PwMoved.serializer(), a.call("/api/passwords/move-many", "POST", body, long = true))
                 runCatching { Passwords.refresh(app, a) }
                 val name = r.vault?.name ?: Passwords.list.value?.vaults?.firstOrNull { it.slug == r.to }?.name ?: r.to
-                note.value = Note(true, tr("Moved {n} items to {name}.", "n" to r.moved, "name" to name))
+                note.value = Note(true, if (r.moved == 1) tr("Moved 1 item to {name}.", "name" to name) else tr("Moved {n} items to {name}.", "n" to r.moved, "name" to name))
                 done(true)
             } catch (e: Exception) { note.value = Note(false, e.message ?: tr("Failed.")); done(false) }
             finally { busy.value = null }

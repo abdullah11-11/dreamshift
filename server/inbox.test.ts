@@ -132,6 +132,15 @@ test('a message cut at 20,000 keeps a whole emoji', async () => {
   assert.ok(!/[\uD800-\uDBFF]/.test(full.messages[0].text));
 });
 
+test('a recorded sent message cut at 20,000 keeps a whole emoji', async () => {
+  const src = (await api('POST', '/api/inbox/sources', { channel: 'email', account: 'record@example.com' })).body.source;
+  const t = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'record1', messages: [{ id: 'r1', from: 'Bob', at: 5, text: 'hi' }] })).body;
+  inbox.recordSent(null, t.id, { text: `${'f'.repeat(19_999)}📅tail` });
+  const last = inbox.findThread(null, t.id)!.messages.at(-1)!;
+  assert.equal(last.text.length, 19_999);
+  assert.ok(!/[\uD800-\uDBFF]/.test(last.text));
+});
+
 test('the style profile: the agent saves it, the person edits it, the note carries it per channel', async () => {
   const src = inbox.readInbox(null).sources[0];
   const slack = (await api('POST', '/api/inbox/sources', { channel: 'slack', account: 'acme' })).body.source;
@@ -189,6 +198,17 @@ test('snoozed threads come back when their time is up', async () => {
   assert.equal(full.state, 'needs');
   assert.equal(full.unread, true);
   assert.equal(full.snoozeUntil, undefined);
+});
+
+test('a new message from someone else ends a Later', async () => {
+  const src = inbox.readInbox(null).sources[0];
+  const m1 = { id: 'l1', from: 'Ann', at: 1, text: 'Can you look at the outage report?' };
+  const t = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'later1', messages: [m1] }, agentCtx)).body;
+  await api('POST', `/api/inbox/threads/${t.id}`, { snoozeUntil: Date.now() + 20 * 3600_000, unread: false });
+  await api('POST', '/api/inbox/threads', { source: src.id, ext: 'later1', messages: [m1, { id: 'l2', from: 'Ann', at: 2, text: 'Urgent: the site is down again' }] }, agentCtx);
+  const back = inbox.findThread(null, t.id)!;
+  assert.equal(back.snoozeUntil, undefined);
+  assert.equal(back.unread, true);
 });
 
 test('a new message from someone else: no session of its own; the Inbox manager takes it in its next round, on the cheaper model', async () => {
@@ -428,6 +448,27 @@ test('a line break in a subject or a sender name (an encoded mail header can car
   const other = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'brk2', subject: 'a\nb', people: ['c\nd'], messages: [{ id: 'x', from: 'c\nd', at: 1, text: 'one\ntwo' }] }, agentCtx)).body;
   const full = inbox.findThread(null, other.id)!;
   assert.deepEqual([full.subject, full.people, full.messages[0].from, full.messages[0].text], ['a b', ['c d'], 'c d', 'one\ntwo'], 'the text of a message keeps its lines');
+});
+
+test('an Inbox manager over its AI usage limit starts no new round; the mail stays queued', async () => {
+  const src = (await api('POST', '/api/inbox/sources', { channel: 'email', account: 'limit@example.com', connector: 'google-work' })).body.source;
+  await api('POST', `/api/inbox/sources/${src.id}/study`, {});
+  const mgr = inbox.readInbox(null).manager!;
+  await until('the manager is idle', () => !getTask(mgr)?.busy, 10_000);
+  await api('POST', '/api/inbox/auto', { on: false });
+  assert.equal((await api('POST', `/api/tasks/${mgr}/bot`, { aiLimit: { mode: 'spend', usd: 1 } })).status, 200);
+  // It already spent $15 this month on a pay-per-use key.
+  const now = Date.now();
+  fs.mkdirSync(path.join(dir, 'data', 'usage'), { recursive: true });
+  fs.appendFileSync(path.join(dir, 'data', 'usage', `${new Date(now).toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ t: now - 60_000, task: mgr, k: 'task', m: 'anthropic/claude-opus-4-1', metered: true, i: 2_000_000, o: 200_000, cr: 0, cw: 0 }) + '\n');
+  const th = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'limit1', subject: 'Invoice', people: ['Eve'], messages: [{ id: 'x1', from: 'Eve', at: now, text: 'Please pay' }] }, agentCtx)).body;
+  await api('POST', '/api/inbox/auto', { on: true });
+  try {
+    assert.deepEqual(await manager.managerRound(null), [], 'no round while the limit is reached');
+    assert.ok(rules.managerQueue(inbox.readInbox(null), Date.now(), Infinity).some((x) => x.id === th.id));
+  } finally {
+    await api('POST', '/api/inbox/auto', { on: false });
+  }
 });
 
 test('sorting rules: the person and their agents write them, every agent reads them, the Inbox manager sorts automatic mail too, done archives in Gmail', async () => {
@@ -784,6 +825,17 @@ test('a message that comes in while the manager\'s round runs brings the convers
   const t = inbox.upsertThread(null, { source: source.id, ext: 'r1', messages: [{ id: 'r1', from: 'Ann', at: now - 60_000, text: 'Here is the offer.' }] });
   inbox.startBatch(null, [t.id]);
   inbox.upsertThread(null, { source: source.id, ext: 'r1', messages: [{ id: 'r2', from: 'Ann', at: now, text: 'One change: can you sign by Friday?' }] });
+  inbox.endBatch(null);
+  assert.ok(rules.managerQueue(inbox.readInbox(null), Date.now(), Infinity).some((x) => x.id === t.id));
+});
+
+test('a mail that comes in while the manager sorts the conversation to Done keeps it open for the next round', async () => {
+  const { source } = inbox.addSource(null, { channel: 'email', account: 'round-done@example.com' });
+  const now = Date.now();
+  const t = inbox.upsertThread(null, { source: source.id, ext: 'rd1', messages: [{ id: 'rd1', from: 'Ann', at: now - 60_000, text: 'Thanks!' }] });
+  inbox.startBatch(null, [t.id]);
+  inbox.upsertThread(null, { source: source.id, ext: 'rd1', messages: [{ id: 'rd2', from: 'Ann', at: now, text: 'Oh, one more thing: can you review it today?' }] });
+  assert.equal((await api('POST', `/api/inbox/threads/${t.id}`, { state: 'done', researching: false }, agentCtx)).status, 200);
   inbox.endBatch(null);
   assert.ok(rules.managerQueue(inbox.readInbox(null), Date.now(), Infinity).some((x) => x.id === t.id));
 });

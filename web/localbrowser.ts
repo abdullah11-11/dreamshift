@@ -159,10 +159,12 @@ export function localBrowserDetail(url: string): string {
  *  time of the newest one it showed for this task; `since`: when this device started the rule, so pages from before it
  *  stay where they are). An entry's `at` grows when the agent opens it again or writes its file
  *  (server/previewwatch.ts), so a changed page comes back once more. The same rule as the phone apps' "unseen" page
- *  (ios/Taskdesk/LocalBrowser.swift `unseen`), so a page shows wherever the person comes to its task: also after another
+ *  (ios/Dreamshift/LocalBrowser.swift `unseen`), so a page shows wherever the person comes to its task: also after another
  *  task, a reload or another device. */
-export function pageToOpen<P extends { url: string; at: number }>(pages: P[] | undefined, seen: number | undefined, since: number): P | null {
-  const p = pages?.[0];
+/** A page the person opened themselves (`byPerson`: a path clicked in the chat, server/openpath.ts) never opens by
+ *  itself on another device: the newest page the agent opened counts. */
+export function pageToOpen<P extends { url: string; at: number; byPerson?: boolean }>(pages: P[] | undefined, seen: number | undefined, since: number): P | null {
+  const p = pages?.find((x) => !x.byPerson);
   if (!p) return null;
   return p.at > Math.max(seen ?? 0, since) ? p : null;
 }

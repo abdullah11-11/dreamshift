@@ -135,6 +135,27 @@ test('merge card: one card in the newer task, a note in the older; no repeat, on
   store.updateTask(newer.id, { status: 'input', busy: false });
 });
 
+test('merge card: never in a Bot\'s chat, where Merge would archive and end it', () => {
+  // A worktree of its own, so only these two tasks share its branch (any two tasks on one branch collide).
+  const wt2 = path.join(annHome, 'repo-wt2');
+  fs.mkdirSync(path.join(repo, '.git', 'worktrees', 'wt2'), { recursive: true });
+  fs.mkdirSync(path.join(wt2, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(wt2, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', 'wt2')}\n`);
+  fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'wt2', 'HEAD'), 'ref: refs/heads/feature2\n');
+  fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'wt2', 'commondir'), '../..\n');
+  const bot = { name: 'Watcher', face: '🤖', job: 'Watch the pricing page', budget: 0, level: 1 as const, dir: '~/watcher', since: Date.now() };
+  const older = work('Pricing page 2', wt2);
+  const botChat = work('Pricing bot', wt2);
+  // Both made in the same millisecond: the Bot is the newer one for sure, as the merge card's rule reads it.
+  store.updateTask(botChat.id, { bot, status: 'working', busy: true, createdAt: older.createdAt + 1000 });
+  edit(older.id, path.join(wt2, 'src/merge-bot.ts'));
+  edit(botChat.id, path.join(wt2, 'src/merge-bot.ts'));
+  // Ten days on, so the one-card-per-person gap cannot be the reason no card comes.
+  assert.equal(s.checkCollisions(Date.now() + 10 * 24 * 3600_000), 0);
+  assert.equal(cards(botChat.id).length, 0, 'no Merge card in the Bot\'s chat');
+  assert.equal(cards(older.id).length, 0);
+});
+
 test('a typed message never answers a merge card, also with its id (the iPhone sends the open card\'s id)', async () => {
   const t = store.listTasks().find((x) => x.title === 'Pricing copy')!;
   await send(t.id, 'Looks good, go on.', 'continue', 'person', undefined, { person: 'ann' });
@@ -246,6 +267,15 @@ test('Merge refuses a schedule conflict before answering the card or archiving t
   assert.deepEqual(store.getTask(gone.id)?.workflow?.jobs, [check]);
   assert.deepEqual(store.getTask(into.id)?.workflow?.jobs, [report]);
 
+  // Older chats can have the same five fields with different spacing.
+  const spaced = { ...check, cron: ' 0  9 *\t* * ' };
+  store.updateTask(gone.id, { workflow: { jobs: [spaced] } });
+  assert.equal((await reply(gone.id, 'merge', card.id)).status, 409);
+  assert.ok(!cards(gone.id)[0].answered);
+  assert.notEqual(store.getTask(gone.id)?.status, 'archived');
+  assert.deepEqual(store.getTask(gone.id)?.workflow?.jobs, [spaced]);
+  assert.deepEqual(store.getTask(into.id)?.workflow?.jobs, [report]);
+
   const sameId = { ...check, id: report.id, cron: '0 11 * * *' };
   store.updateTask(gone.id, { workflow: { jobs: [sameId] } });
   assert.equal((await reply(gone.id, 'merge', card.id)).status, 409);
@@ -320,6 +350,8 @@ test('Keep together: remembered for that part of that task', async () => {
   const card = cards(t.id)[0];
   assert.equal((await reply(t.id, 'together', card.id)).status, 200);
   assert.equal(cards(t.id)[0].answered, true);
+  // The pick stays on the card: its folded line shows "Keep together" on the right (#5734).
+  assert.equal((cards(t.id)[0] as { chosen?: number }).chosen, 1);
   assert.deepEqual(acts(t.id).map((e) => [e.act, e.text]), [['kept', 'Kept “Docs site” in this chat (no split)']]);
   s.resetStreams(); // also after a restart (the decision is on disk)
   const again = await split.handler({ title: 'docs site', brief: 'Write the docs site.', reason: 'Docs are another area.' });

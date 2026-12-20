@@ -80,7 +80,7 @@ export function fromLinear(n: LinearNode, personOf: (email: string) => string | 
   const assignee = n.assignee?.email ? personOf(n.assignee.email) : null;
   const status = n.trashed ? 'canceled' : statusOf(n.state);
   return {
-    ext: { linear: n.id, url: n.url },
+    ext: { linear: n.id, linearTeam: n.team.key, url: n.url },
     key: n.identifier,
     text: n.title,
     ...(n.description ? { notes: n.description } : {}),
@@ -159,10 +159,22 @@ export async function importLinear(person: string | null, key: string, teams?: s
     // More to come, but from no new place: never ask for the same page forever.
     if (read.has(after)) throw new Error('Linear stopped sending the list of issues partway. Nothing was imported; try again.');
   }
-  // The missing ids also include every team left unchecked. Keep the team filter when asking about closed issues.
+  // Spend the lookup budget on picked teams first. Keep the provider's team filter: an issue may have moved
+  // since the last import, and an unchecked team's issues must not be changed.
   const open = new Set(nodes.map((n) => n.id));
-  const gone = openImported(person, 'linear').map((e) => e.linear!).filter((id) => !open.has(id));
-  for (let i = 0; i < gone.length && i < 1000; i += 100) {
+  const picked = new Set(selection?.teams.map((team) => team.toUpperCase()));
+  const matching: string[] = [], unknown: string[] = [], other: string[] = [];
+  for (const ext of openImported(person, 'linear')) {
+    const id = ext.linear!;
+    if (open.has(id)) continue;
+    // Older rows have no saved team. The original Linear URL is independent of the to-do's local key or group.
+    const team = selection && (ext.linearTeam ?? /^https:\/\/linear\.app\/[^/]+\/issue\/([a-z0-9][a-z0-9-]*)-\d+(?:[/?#]|$)/i.exec(ext.url ?? '')?.[1]);
+    if (!team) unknown.push(id);
+    else if (picked.has(team.toUpperCase())) matching.push(id);
+    else other.push(id);
+  }
+  const gone = matching.concat(unknown, other).slice(0, 1000);
+  for (let i = 0; i < gone.length; i += 100) {
     const d = await linear<{ issues: { nodes: LinearNode[] } }>(key, selection ? QUERY_IDS : QUERY_IDS_ALL, { ids: gone.slice(i, i + 100), ...selection });
     nodes.push(...d.issues.nodes.filter((n) => !selection || selection.teams.includes(n.team.key)));
   }
@@ -428,8 +440,16 @@ const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
 /** Whether a column's d/d/yyyy dates put the day first (UK, Europe, India: 16/12/2026) rather than the month (US):
  *  one date whose first number cannot be a month, and none whose second one cannot, as a spreadsheet decides. */
 export function dayFirstDates(cells: string[]): boolean {
-  const slash = cells.map((c) => SLASH_DATE.exec(c.trim())).filter((m) => m !== null);
-  return slash.some((m) => +m[1] > 12) && !slash.some((m) => +m[2] > 12);
+  let dayFirst = false;
+  for (const cell of cells) {
+    const match = SLASH_DATE.exec(cell.trim());
+    if (!match) continue;
+    const [, first, second, year] = match.map(Number);
+    // Only a real date can decide the order. A valid US date still wins in a mixed column.
+    if (second > 12 && ymd(year, first, second)) return false;
+    if (first > 12 && ymd(year, second, first)) dayFirst = true;
+  }
+  return dayFirst;
 }
 
 /** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026 (16/12/2026 with `dayFirst`, see
@@ -495,20 +515,20 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
   const dayFirst = (f: CsvField) => dayFirstDates(body.map((r) => cell(r, f)));
   const dueDayFirst = dayFirst('due');
   const createdDayFirst = dayFirst('created');
-  const fileGroup = name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60) || 'Imported';
+  const fileGroup = clip(name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim(), 60) || 'Imported';
   const items: ImportedIssue[] = [];
   for (const r of body) {
     const text = cell(r, 'title');
     if (!text) continue;
     const id = cell(r, 'id');
     const key = KEY_LIKE.test(id) ? id.toUpperCase() : '';
-    const groupName = cell(r, 'group').split(/[,;]/)[0].trim().slice(0, 60) || fileGroup;
+    const groupName = clip(cell(r, 'group').split(/[,;]/)[0].trim(), 60) || fileGroup;
     const completed = cell(r, 'completed');
     let status = csvStatus(cell(r, 'status'));
     if (completed && !/^(false|no|0)$/i.test(completed) && status !== 'canceled') status = 'done';
     const assignee = personOf(listCell(cell(r, 'assignee')));
     if (status === 'todo' && !assignee) status = 'backlog';
-    const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => l.trim().slice(0, 30)).filter(Boolean)))];
+    const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => clip(l.trim(), 30)).filter(Boolean)))];
     const due = csvDate(cell(r, 'due'), dueDayFirst, tz);
     const created = csvDate(cell(r, 'created'), createdDayFirst, tz);
     const notes = cell(r, 'notes');

@@ -101,11 +101,11 @@ const AUTH_SCHEME = /\b((?:[Bb]earer|Basic)\s+)(?!\[secret\])([^\s"',;]{8,})/g;
 // A quoted value, here and below, ends at the quote it began with, backslashes included: \"…\" is JSON in JSON. A line
 // that was cut may have none. A name that ends in _PWD / -PWD (MYSQL_PWD) is a password; a plain PWD or OLDPWD is the
 // shell's folder.
-const KEY_VALUE = /\b([A-Za-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|pass|[_-]pwd|authorization|cookie|session)(?:\\*["'])?\s*[:=]\s*(?:[^\s\w"',;]*(?:Bearer|Basic)\s+)?)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\\+["'])[^\s"',;]{6,})/gim;
+const KEY_VALUE = /\b([A-Za-z0-9_-]*?(?:api[_-]?key|secret[_-]?key|private[_-]?key|passphrase|token|secret|password|passwd|pass|[_-]pwd|authorization|cookie|session)(?:\\*["'])?\s*[:=]\s*(?:[^\s\w"',;]*(?:Bearer|Basic|Token|Digest|ApiKey|Api-Key|Negotiate|NTLM)\s+)?)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\\+["'])[^\s"',;]{6,})/gim;
 // A secret flag with a space before its value, as command lines write it ("--password hunter2"; the `=` form is
 // KEY_VALUE's). The flag's name ends in the secret word ("--admin-password", "--github-token"), so "--max-tokens 4096"
 // and "--token-count 5" stay; a next flag is no value. keytool writes one dash ("-storepass", "-srckeypass").
-const SECRET_FLAG = /(?<![\w-])(--(?:[a-z0-9]+-)*(?:password|passwd|secret|token|api-?key|apikey)(?![\w-])\s+|-(?:src|dest)?(?:store|key)pass\s+)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gim;
+const SECRET_FLAG = /(?<![\w-])(--(?:[a-z0-9]+-)*(?:password|passwd|passphrase|(?:secret|private)-?key|secret|token|api-?key|apikey)(?![\w-])\s+|-(?:src|dest)?(?:store|key)pass\s+)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gim;
 // "gh secret set NAME --body X" (or -b X, --body=X): the secret's value.
 const GH_SECRET = /(\bgh\s+secret\s+set\b[^\r\n]*?\s(?:--body|-b)(?:\s+|=))(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gm;
 // A .netrc entry, on one line or several: "machine host login name password X" (also "default …").
@@ -185,7 +185,7 @@ export function watchServiceLog() {
     console[level] = (...args: unknown[]) => {
       try {
         const text = args.map((a) => (a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ''}` : typeof a === 'string' ? a : safeJson(a))).join(' ');
-        serviceLines.push({ at: Date.now(), text: mask(text, []).slice(0, 2000) }); // masked before the cut: a cut secret keeps no part
+        serviceLines.push({ at: Date.now(), text: clip(mask(text, []), 2000) }); // masked before the cut: a cut secret keeps no part
         if (serviceLines.length > 300) serviceLines.splice(0, serviceLines.length - 300);
       } catch {
         // never break logging
@@ -410,7 +410,7 @@ export function buildReport(input: BuildInput): Report {
   if (include.errors) {
     // The client's performance lines go after its errors, each marked `perf:` (the schema stays as the receiver knows it).
     const perf = (input.clientPerf ?? []).filter((x) => typeof x === 'string' && x.trim()).slice(-PERF_LINES).map((x) => `perf: ${m(x).slice(0, PERF_LINE_MAX)}`);
-    const client = [...clientErrorsOf(input.person).map(m), ...(input.clientErrors ?? []).filter((x) => typeof x === 'string').slice(-10).map((x) => m(x).slice(0, 2000)), ...perf];
+    const client = [...clientErrorsOf(input.person).map(m), ...(input.clientErrors ?? []).filter((x) => typeof x === 'string').slice(-10).map((x) => clip(m(x), 2000)), ...perf];
     const service = serviceLinesFor(task?.id).map(m);
     if (client.length || service.length) report.errors = { ...(client.length ? { client } : {}), ...(service.length ? { service } : {}) };
   }

@@ -47,6 +47,12 @@ export function seenUpTo(events: readonly { id: string }[], last: string | null)
   return i < 0 ? events.length : i + 1;
 }
 
+/** The small ↓ at the right above the reply box: while the chat is scrolled up and no "N new messages" pill shows (the
+ *  pill goes to the same place). A way back to the end, where the open card waits, like the button on long web pages. */
+export function showsJumpDown(atEnd: boolean, newCount: number): boolean {
+  return !atEnd && newCount === 0;
+}
+
 export function pillText(n: number): string {
   return n === 1 ? "1 new message" : `${n} new messages`;
 }
@@ -72,4 +78,15 @@ export function firstBelow(n: number, bottom: (i: number) => number | null, top:
     else lo = mid + 1;
   }
   return lo;
+}
+
+/** The pill's count: 0 while the chat is physically at its bottom, whatever the "left the bottom" mark says. */
+export function pillCount(physicallyAtBottom: boolean, count: number): number {
+  return physicallyAtBottom ? 0 : count;
+}
+
+/** A size change without a scroll event (reply box, step list, card): a chat that is not following but stands at its
+ *  bottom again follows again. */
+export function followsAgainAfterResize(following: boolean, physicallyAtBottom: boolean): boolean {
+  return !following && physicallyAtBottom;
 }

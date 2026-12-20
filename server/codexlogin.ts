@@ -22,6 +22,7 @@ import { cleanEnv } from './env.ts';
 import { getPerson } from './people.ts';
 import { type Provider, accountOf, codexAccountEnv, codexBin, codexCli, perPerson } from './providers.ts';
 import { runAs, stopRunAs } from './runas.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type CodexLoginState = 'starting' | 'url' | 'done' | 'failed' | 'cancelled';
 
@@ -347,7 +348,8 @@ export async function startCodexLogin(opts: { provider: Provider; person: string
 
   let stderr = '';
   child.stderr?.setEncoding('utf8');
-  child.stderr?.on('data', (d: string) => (stderr = (stderr + d).slice(-1000)));
+  // The last 1,000 units, never starting on the second half of an emoji.
+  child.stderr?.on('data', (d: string) => (stderr = (stderr + d).slice(-1000).replace(/^[\uDC00-\uDFFF]/, '')));
   const onEnded = (code: number | null) => {
     if (f.killTimer) {
       clearTimeout(f.killTimer);
@@ -356,7 +358,8 @@ export async function startCodexLogin(opts: { provider: Provider; person: string
     f.markExited();
     if (f.state === 'starting' || f.state === 'url') {
       const hint = stderr.trim().split('\n').pop() || `Codex exited (${code ?? 'signal'})`;
-      finish(f, 'failed', hint.slice(0, 240));
+      // clip, not slice: the sign-in dialog never shows half an emoji.
+      finish(f, 'failed', clip(hint, 240));
     }
   };
   child.once('error', (e: Error) => {

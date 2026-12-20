@@ -17,6 +17,7 @@ process.env.TASKDESK_DATA = data;
 process.env.HOME = dir;
 process.env.TASKDESK_PEOPLE_HOME = log;
 process.env.TASKDESK_MODE = 'server';
+process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
 process.env.TASKDESK_ACCOUNT_USAGE = 'off';
 process.env.TASKDESK_ACCOUNT_TEST_TOKEN = 'tok-test-123';
 process.env.TASKDESK_ACCOUNT_TEST_EMAIL = 'team@example.com';
@@ -66,6 +67,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 setInterval(() => {}, 1 << 30);
 `,
 );
+const interrupted = JSON.stringify({ action: 'continue', message: 'Keep going' });
 fs.writeFileSync(
   path.join(dir, 'taskdesk-as'),
   `#!/bin/bash
@@ -80,6 +82,20 @@ user=$1 mode=$2 unit=$3; shift 3
 n=0
 while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = --secrets ] && n=$2; shift; done
 for ((i = 0; i < n; i++)); do IFS= read -r line; done
+if [ "$mode" = codex ]; then
+  [ "$2" = exec ] || exit 0  # model list
+  cat >/dev/null
+  # The first stream drops after a continue item. The internal retry completes with no output.
+  if [[ "$*" != *'responses.process_mode="after_complete_response"'* ]]; then
+    printf '%s\\n' '${JSON.stringify({ type: 'item.completed', item: { id: 'partial', type: 'agent_message', text: interrupted } })}'
+  fi
+  if [ -f "$L/hold-exit" ]; then
+    echo '{"type":"item.completed","item":{"type":"agent_message","id":"private-id","text":"private-reply"}}'
+  fi
+  echo '{"type":"turn.completed","usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0}}'
+  if [ -f "$L/hold-exit" ]; then exec '${process.execPath}' -e 'setInterval(() => {}, 1 << 30)'; fi
+  exit 0
+fi
 echo $$ > "$L/$unit.pid"
 FAKE_UNIT=$unit FAKE_LOG=$L exec '${process.execPath}' '${fake}'
 `,
@@ -88,13 +104,15 @@ FAKE_UNIT=$unit FAKE_LOG=$L exec '${process.execPath}' '${fake}'
 process.env.TASKDESK_RUNAS_SUDO = path.join(dir, 'sudo');
 process.env.TASKDESK_RUNAS_WRAPPER = path.join(dir, 'taskdesk-as');
 process.env.TASKDESK_CLAUDE = path.join(dir, 'taskdesk-as');
+process.env.TASKDESK_CODEX_SYSTEM_CHECK = process.execPath;
 
 const person = (id: string, name: string) => ({ id, name, logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin: true, git: { name, email: `${id}@example.com` }, gateway: { port: 1 }, accountOrder: [], allowAgentWake: 'notify' });
 fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [person('sam', 'Sam')] }));
 fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ name: 'Server' }));
+fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'codex', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));
 
 const store = await import('./store.ts');
-const { send, stop, isRunning, tick } = await import('./runner.ts');
+const { send, stop, isRunning, tick, orchestrate } = await import('./runner.ts');
 const { unitForTask } = await import('./runas.ts');
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -114,6 +132,34 @@ const turns = (taskId: string) => {
   const f = path.join(log, `${unitForTask(taskId)}.events`);
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter((l) => l === 'turn').length : 0;
 };
+
+test('an empty Codex retry cannot continue the task from an interrupted judge response', async () => {
+  const task = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+  store.updateTask(task.id, { lastMode: 'continue' });
+  assert.equal(await orchestrate(task.id, 'done'), null);
+  const note = store.getEvents(task.id).find((e) => e.kind === 'orchestrator');
+  assert.equal(note?.action, 'escalate');
+  assert.equal(note?.reason, 'The orchestrator gave no clear decision.');
+  assert.equal(store.getTask(task.id)!.autoTurns, 0);
+});
+
+test('a Codex judge timeout after turn.completed logs the stage and timings without content', async (t) => {
+  const hold = path.join(log, 'hold-exit');
+  fs.writeFileSync(hold, '');
+  t.after(() => fs.rmSync(hold, { force: true }));
+  const warnings = t.mock.method(console, 'warn', () => {});
+  const task = store.createTask({ prompt: 'private-prompt', cwd: work, model: '', provider: 'codex', owner: 'sam' });
+  store.updateTask(task.id, { lastMode: 'continue' });
+  assert.equal(await orchestrate(task.id, 'done'), null);
+  const prefix = `[${task.id}] Codex judge timed out `;
+  const lines = warnings.mock.calls.map((c) => String(c.arguments[0])).filter((s) => s.startsWith(prefix));
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0], /private-/);
+  const d = JSON.parse(lines[0].slice(prefix.length));
+  assert.equal(d.stage, 'after_turn');
+  assert.equal(d.lastEvent, 'turn.completed');
+  assert.ok(d.firstMessageMs <= d.turnCompletedMs && d.turnCompletedMs <= d.elapsedMs);
+});
 
 test('a judge that hangs ends after the timeout: the task waits for the person with a note, the judge is stopped', async () => {
   fs.writeFileSync(path.join(log, 'judge-mode'), 'hang');

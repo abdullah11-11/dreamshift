@@ -2,7 +2,8 @@
 // channel a new mail goes out from.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contactsOf, emailsIn, isBlank, emptyDraft, lastPart, matchContacts, pickInto, recipientsProblem, sendingSource } from "./mailcompose.ts";
+import { attemptKey, endAttempt } from "./sendlater.ts";
+import { composePayload, contactsOf, emailsIn, isBlank, emptyDraft, lastPart, matchContacts, pickInto, recipientsProblem, sendingSource } from "./mailcompose.ts";
 import type { InboxSource, InboxThread } from "./inbox-rules.ts";
 
 const msg = (o: Partial<InboxThread["messages"][number]>) => ({ id: "m", from: "", at: 1, text: "x", ...o });
@@ -16,6 +17,11 @@ test("contactsOf: whom the person wrote to counts most, senders and co-recipient
   assert.deepEqual(c.map((x) => [x.email, x.n]), [["bob@example.com", 6], ["jane@example.com", 4], ["carla@example.com", 1]]);
   assert.equal(c[0].name, "Bob", "the newest name");
   assert.equal(c[1].name, "Jane Doe");
+});
+
+test("contactsOf: the people in Cc are suggested too, mine count like the ones in To", () => {
+  const threads = [{ messages: [msg({ from: "Ann", addr: "ann@example.com", at: 5, to: "me@example.com", cc: "Bob <bob@example.com>" }), msg({ fromMe: true, at: 6, to: "ann@example.com", cc: "Cleo <cleo@example.com>, me@example.com" })] }];
+  assert.deepEqual(contactsOf(threads, ["me@example.com"]).map((x) => [x.email, x.name, x.n]), [["ann@example.com", "Ann", 4], ["cleo@example.com", "Cleo", 3], ["bob@example.com", "Bob", 1]]);
 });
 
 test("matchContacts and pickInto: start of an address or a name word first, none already in the mail", () => {
@@ -83,4 +89,18 @@ test("sendingSource: the draft's channel, else the filtered one, else the first 
   assert.equal(sendingSource([s("slack1", "slack")], null, null), null);
   assert.equal(isBlank(emptyDraft("m1")), true);
   assert.equal(isBlank({ ...emptyDraft(), subject: "x" }), false);
+});
+
+test("retrying a restored new mail keeps the same reminder and send key", () => {
+  const scope = "compose-retry";
+  const draft = { ...emptyDraft("work"), to: "jane@example.com, ", text: "Hello" };
+  for (const remind of [{ after: 86400000 }, { at: 1900000000000 }]) {
+    const first = composePayload({ ...draft, remind });
+    const key = attemptKey(scope, { kind: "compose", source: "work", body: first.body, remind });
+    const retry = composePayload(JSON.parse(JSON.stringify(first.snapshot)));
+    assert.deepEqual(retry.remind, remind);
+    assert.equal(attemptKey(scope, { kind: "compose", source: "work", body: retry.body, remind: retry.remind ?? undefined }), key);
+    assert.notEqual(attemptKey(scope, { kind: "compose", source: "work", body: retry.body }), key);
+    endAttempt(scope);
+  }
 });

@@ -23,6 +23,8 @@ export type InboxMessage = {
   at: number;
   text: string;
   to?: string;
+  /** Mail: the Cc header, when the mail has one (the search's cc: and New mail's suggestions). */
+  cc?: string;
   /** In a channel with sub-threads (Slack): the id of the message this one answers in its thread. */
   reply?: string;
   url?: string;
@@ -266,9 +268,10 @@ export function channelLogo(channel: string, connector?: string, account?: strin
 /** Up to two initials of a name or address ("Jane Weber" → JW, "support@example.com" → SU). */
 export function initials(name: string): string {
   const n = name.replace(/<.*?>/g, "").replace(/@.*/, "").replace(/[^\p{L}\p{N}\s._-]/gu, " ").trim();
-  const words = n.split(/[\s._-]+/).filter(Boolean);
+  // By characters, not UTF-16 units: a letter outside the basic plane (Deseret, Adlam, an astral CJK one) stays whole.
+  const words = n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w]);
   if (!words.length) return "?";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  if (words.length === 1) return words[0].slice(0, 2).join("").toUpperCase();
   return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 }
 

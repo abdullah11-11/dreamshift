@@ -319,6 +319,7 @@ function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | nul
     at,
     text,
     to: str(m.to, 400),
+    cc: str(m.cc, 400),
     addr: typeof m.addr === 'string' && m.addr.includes('@') ? str(m.addr, 200) : undefined,
     reply: str(m.reply, 200),
     url: str(m.url, 1000),
@@ -371,6 +372,10 @@ export function upsertThread(person: string | null, body: Record<string, unknown
   // New by id, not by count: a thread at MAX_MESSAGES keeps its length when a message comes in.
   const newOthers = t.messages.some((m) => !known.has(m.id) && !m.fromMe);
   if (newOthers) t.unread = true;
+  if (newOthers && t.snoozeUntil) {
+    t.snoozeUntil = undefined;
+    snoozeSession(t);
+  }
   if (body.state !== undefined) t.state = cleanState(body.state);
   else if (newOthers && (t.state === 'done' || t.state === 'handled')) t.state = 'needs'; // a new message opens it again
   if (body.draft !== undefined) {
@@ -445,7 +450,10 @@ export function updateThread(person: string | null, id: string, body: Record<str
   if (!t) throw new Error('No such thread');
   checkDraft(t, body.draft);
   const wasDone = t.state === 'done';
-  if (body.state !== undefined) t.state = cleanState(body.state);
+  // An agent closes only what it read: a message from someone else that came in during its round keeps it open.
+  const seen = roundIds.get(t.id);
+  const unseen = by === 'agent' && !!seen && lastOther(t)?.id !== seen;
+  if (body.state !== undefined && !(unseen && (body.state === 'done' || body.state === 'handled'))) t.state = cleanState(body.state);
   if (by === 'person' && wasDone && t.state !== 'done') t.backAt = Date.now();
   if (body.summary !== undefined) t.summary = str(body.summary, 300);
   if (body.unread !== undefined) t.unread = body.unread === true;
@@ -564,7 +572,7 @@ export function recordSent(person: string | null, id: string, body: { messageId?
   if (!t) throw new Error('No such thread');
   const at = Date.now();
   const mid = str(body.messageId, 200) ?? `sent-${at}`;
-  if (!t.messages.some((m) => m.id === mid)) t.messages = [...t.messages, { id: mid, from: 'Me', fromMe: true, at, text: body.text.slice(0, 20000), to: str(body.to, 400), url: str(body.url, 1000) }].slice(-MAX_MESSAGES);
+  if (!t.messages.some((m) => m.id === mid)) t.messages = [...t.messages, { id: mid, from: 'Me', fromMe: true, at, text: clip(body.text, 20000), to: str(body.to, 400), url: str(body.url, 1000) }].slice(-MAX_MESSAGES);
   t.lastAt = at;
   t.updatedAt = at;
   save(person, data);

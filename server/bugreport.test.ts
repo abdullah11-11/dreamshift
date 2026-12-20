@@ -91,6 +91,23 @@ test('mask: prefixed secret flags, keytool, gh secret set, .netrc and *_PWD (rep
   for (const keep of ['--max-tokens 5', '--token-count 5', '--tokens 5', '--admin-password --verbose', 'PWD=/srv/app OLDPWD=/srv']) assert.equal(br.mask(keep, []), keep, keep);
 });
 
+test('mask: the credential after any Authorization scheme, secret_key / private_key / passphrase names and flags', () => {
+  // private-scan: allow fake test values for the masking
+  const v = ['hu', 'nter', '2xyz'].join(''); // made at run time: a literal trips the secret scan
+  for (const scheme of ['Token', 'token', 'Digest', 'ApiKey', 'Api-Key', 'Negotiate', 'NTLM', 'Bearer', 'Basic']) {
+    assert.equal(br.mask(`Authorization: ${scheme} ${v}`, []), `Authorization: ${scheme} [secret]`, scheme);
+  }
+  assert.equal(br.mask(`curl -H "Authorization: Token ${v}" https://api.example.com`, []), 'curl -H "Authorization: Token [secret]" https://api.example.com');
+  for (const name of ['secret_key', 'SECRET_KEY', 'private_key', 'secret-key', 'passphrase', 'PASSPHRASE']) {
+    assert.equal(br.mask(`${name}=${v}`, []), `${name}=[secret]`, name);
+    assert.equal(br.mask(`${name}: ${v}`, []), `${name}: [secret]`, name);
+  }
+  assert.equal(br.mask(`{"passphrase": "${v}"}`, []), '{"passphrase": "[secret]"}');
+  for (const flag of ['--passphrase', '--secret-key', '--private-key']) assert.equal(br.mask(`tool ${flag} ${v} --next`, []), `tool ${flag} [secret] --next`, flag);
+  // a name that only ends in _key, plain words and a header that has no value stay as they are
+  for (const keep of ['primary_key: user_id_column', 'sort_key: created_at_desc', 'the passphrase prompt appeared twice', 'Authorization header was missing', '--passphrase --verbose']) assert.equal(br.mask(keep, []), keep, keep);
+});
+
 test('mask: a quoted value ends at its own quote, also in JSON in JSON', () => {
   // private-scan: allow fake test values for the masking
   const v = ['hu', 'nter', '2xyz'].join(''); // made at run time: a literal trips the secret scan
@@ -164,6 +181,11 @@ test('buildReport: the phone\'s performance lines go after its errors, marked, o
   assert.equal(client.at(-1), 'perf: hang 7');
   const off = br.buildReport({ person: null, text: 'Slow', clientPerf: perf, include: { errors: false } });
   assert.equal(off.errors, undefined);
+});
+
+test('buildReport: a long client error is cut at 2,000 without half an emoji', () => {
+  const r = br.buildReport({ person: null, text: 'x', clientErrors: [`${'a'.repeat(1999)}📅tail`] });
+  assert.equal(r.errors?.client?.[0], 'a'.repeat(1999));
 });
 
 test('deliver: sent, refused on 400, kept on anything else', async () => {

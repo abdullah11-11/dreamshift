@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { caps, isServer } from './mode.ts';
 import { getSettings } from './settings.ts';
+import { clip } from '../web/imagerefs.ts';
 import { listProviders, readKeyFor } from './providers.ts';
 import { isMultiplayer } from './people.ts';
 import { SPEECH_MODELS, effectiveLanguage, setupModel, speechModel, type SpeechModel } from './speech/catalog.ts';
@@ -290,10 +291,11 @@ async function cloudCall(wav: Buffer, language: string, e: Engine, signal?: Abor
   // 422. The same engine then detects the language, as before the code was sent.
   if ((res.status === 400 || res.status === 422) && language !== 'auto') {
     const why = await res.text();
-    if (!/language/i.test(why)) throw new Error(`${e.name} ${res.status}: ${why.slice(0, 200)}`);
+    if (!/language/i.test(why)) throw new Error(`${e.name} ${res.status}: ${clip(why, 200)}`);
     res = await send(false);
   }
-  if (!res.ok) throw new Error(`${e.name} ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  // clip, not slice: the engine's words never end in half an emoji.
+  if (!res.ok) throw new Error(`${e.name} ${res.status}: ${clip(await res.text(), 200)}`);
   const text = (((await res.json()) as { text?: string }).text ?? '').replace(/\s+/g, ' ').trim();
   return HALLUCINATIONS.test(text) || text.startsWith('Deutsch und Englisch, oft gemischt') ? '' : text;
 }
@@ -706,6 +708,15 @@ export function guessLanguage(text: string): 'de' | 'en' | null {
   if (de >= 0.12 && de > en) return 'de';
   if (en >= 0.15 && de === 0) return 'en';
   return null;
+}
+
+/** What /api/dictate says a dictation's first words are in; the desktop app asks for that language for the rest of the
+ *  recording. guessLanguage tells German from English and knows no other language: a French "On a un problème …" or a
+ *  Spanish "Voy a revisar …" reads as English to it ("on" and "a" are among its English words). So it answers only for
+ *  a person whose dictation languages are German, English or both; anyone else keeps the languages of Settings › Voice. */
+export function heardLanguage(text: string, person?: string | null): 'de' | 'en' | null {
+  const mine = languagesOf(speechPrefs(person), getSettings(person ?? null).language);
+  return mine.every((l) => /^(de|en)(-|$)/i.test(l)) ? guessLanguage(text) : null;
 }
 
 async function llmUp(): Promise<boolean> {

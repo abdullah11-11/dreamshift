@@ -9,6 +9,8 @@ const updater = require('./updater.cjs');
 if (process.platform === 'win32' && updater.handleSquirrelEvent(app)) return;
 // If that hook was cancelled before the shortcuts were written, create them on this start (#1474).
 if (process.platform === 'win32') updater.repairMissingShortcuts(app);
+// Installed apps keeps the icon the first install wrote: an install from before the rename gets Dreamshift's (#5202).
+if (process.platform === 'win32') updater.refreshInstalledIcon(require('node:path').join(__dirname, '..', 'assets', 'Dreamshift.ico'));
 // TASKDESK_* and DREAMSHIFT_* hold the same values before the desktop modules read them (the product is being renamed;
 // envalias.cjs, a copy of kit/lib/envalias.cjs, says which value wins). The service it starts gets both. After the
 // installer hooks above, which must load nothing else.
@@ -43,6 +45,7 @@ const deviceKey = require('./devicekey.cjs');
 const cuaDriver = require('./cuadriver.cjs');
 const serverVersion = require('./serverversion.cjs');
 const linux = require('./linux.cjs');
+const { startAtLogin } = require('./startatlogin.cjs');
 const mesh = require('./mesh.cjs');
 const watch = require('./watch.cjs');
 const chromeRelay = require('./chromerelay.cjs');
@@ -112,8 +115,9 @@ function taskbarDetails(w) {
 // The internal name stays "Taskdesk" after the rename to Dreamshift: Electron names the userData folder after it
 // (~/Library/Application Support/Taskdesk, %APPDATA%\Taskdesk, ~/.config/Taskdesk: server.json, prefs, setup, the
 // network's node state) and safeStorage its key ("Taskdesk Safe Storage" in the macOS Keychain, cloud token, device
-// key). The name a person reads is "Dreamshift" (menus, About, window titles, CFBundleDisplayName). userData is pinned
-// too, so nothing that sets the name later can move it; a start with --user-data-dir (the smoke test) keeps its own.
+// key). The name a person reads is "Dreamshift" (menus, About, window titles, the localized CFBundleDisplayName).
+// userData is pinned too, so nothing that sets the name later can move it; a start with --user-data-dir (the smoke
+// test) keeps its own.
 app.setName('Taskdesk');
 if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), 'Taskdesk'));
 // Keep Chromium's network service off raw LAN DNS on macOS so every lookup goes through mDNSResponder (#1370).
@@ -198,6 +202,9 @@ i18n.setLang(readPrefs().lang);
 const APP_ROOT = path.join(__dirname, '..');
 const HAS_EXISTING_STATE = fs.existsSync(PREFS_FILE) || fs.existsSync(path.join(app.getPath('userData'), 'server.json')) || fs.existsSync(path.join(homeDataDir(), 'settings.json'));
 let currentBrand = brand.initialDesktopBrand({ prefs: readPrefs(), hasExistingState: HAS_EXISTING_STATE });
+// Every native message box carries the name a person reads in its title bar (Windows, Linux): brand.titled.
+const msgBox = (...args) => dialog.showMessageBox(...brand.titled(args, brand.brandTitle(currentBrand)));
+const msgBoxSync = (...args) => dialog.showMessageBoxSync(...brand.titled(args, brand.brandTitle(currentBrand)));
 function applyDesktopBrand(next, persist = false) {
   const b = brand.brandOf(next);
   const changed = b !== currentBrand;
@@ -1041,6 +1048,19 @@ ipcMain.handle('app:start-at-login', (e) => {
   if (!app.getLoginItemSettings().openAtLogin) app.setLoginItemSettings({ openAtLogin: true });
   return true;
 });
+// Settings › App › Start at sign-in (#5582, startatlogin.cjs): { on } for the switch, or null where this copy cannot
+// start at sign-in (no row then). Only the app's own page asks or changes it.
+const signInStart = () => startAtLogin({ app, execPath: app.getPath('exe'), linuxKind: LINUX_KIND, env: { ...process.env, APPIMAGE } });
+ipcMain.handle('app:login-item', (e) => {
+  if (!fromOurPage(e)) throw new Error('not allowed');
+  const s = signInStart();
+  return s.available ? { on: s.get() } : null;
+});
+ipcMain.handle('app:set-login-item', (e, on) => {
+  if (!fromOurPage(e)) throw new Error('not allowed');
+  const s = signInStart();
+  return s.available ? { on: s.set(on === true) } : null;
+});
 // The window asks for the update's progress after a reload (the service restarts during an update on a Mac).
 ipcMain.handle('update:progress', (e) => (fromOurPage(e) ? updProgress : null));
 // The app's own update, downloaded in the background (Windows, the Mac app, the Linux AppImage; updater.cjs): the page
@@ -1144,7 +1164,7 @@ app.on('web-contents-created', (_e, contents) => {
     quitGuard.willPreventUnload(ev, () => {
       const w = BrowserWindow.fromWebContents(contents.hostWebContents || contents);
       const opts = { type: 'question', message: L('Leave this page?'), detail: L('Changes you made may not be saved.'), buttons: [L('Leave'), L('Stay')], defaultId: 1, cancelId: 1, noLink: true };
-      return (w ? dialog.showMessageBoxSync(w, opts) : dialog.showMessageBoxSync(opts)) === 0;
+      return (w ? msgBoxSync(w, opts) : msgBoxSync(opts)) === 0;
     }),
   );
   contents.on('will-attach-webview', (ev, prefs, params) => {
@@ -1625,10 +1645,15 @@ async function load() {
   stopWatchStart();
   let status = null;
   let answered = false;
+  let removed = false;
   try {
     await withTimeout(ensureMesh(), connect.MESH_WAIT_MS);
     if (!verifyLocalOwner()) throw new Error('Local service is not ready');
     const res = await fetch(`${URL}/`, { method: 'GET', headers: meshHeaders(), cache: 'no-store', signal: AbortSignal.timeout(PROBE_MS) });
+    if (res.status === 502 && MESH && res.headers.get('x-taskdesk-net-error') === 'removed') {
+      removed = true;
+      throw new Error('device removed');
+    }
     if (!res.ok) {
       status = res.status;
       throw new Error(String(res.status));
@@ -1643,6 +1668,10 @@ async function load() {
     showingOffline = false;
     void checkServiceVersion();
   } catch (err) {
+    if (removed || err?.removed) {
+      if (win) showOffline(connect.pageState({ url: URL, reason: { kind: 'removed' }, mac: MAC, mesh: MESH }));
+      return;
+    }
     // The service answered the app but the window's own load failed: after a service swap (#1422) Chromium kept a dead
     // connection to it and every load hung. Drop the window's connections, so the next try opens fresh ones.
     if (answered) {
@@ -1677,7 +1706,7 @@ async function checkServiceVersion() {
   if (!n || !win || !serverVersion.dueOnce(VERSION_SEEN_FILE, URL)) return;
   console.log('[version] the service is older than this app');
   const buttons = n.command ? [L('Copy the command'), L('OK')] : [L('OK')];
-  const { response } = await dialog.showMessageBox(win, { type: 'info', message: n.message, detail: n.detail, buttons, defaultId: buttons.length - 1, noLink: true });
+  const { response } = await msgBox(win, { type: 'info', message: n.message, detail: n.detail, buttons, defaultId: buttons.length - 1, noLink: true });
   if (n.command && response === 0) clipboard.writeText(n.command);
 }
 
@@ -2058,6 +2087,18 @@ const item = (en, id, accelerator, local = false) => {
 // userData folder and the safeStorage key, see app.setName at the top), while the name a person reads is "Dreamshift".
 const NAMED_ROLES = new Set(['about', 'hide', 'quit']);
 const role = (r, en, extra = {}) => (i18n.getLang() === 'en' && !NAMED_ROLES.has(r) ? { role: r, ...extra } : { role: r, label: L(en), ...extra });
+// About: our own dialog on every platform, with the active brand's name, icon and title (appversion.cjs aboutDialog).
+function showAbout() {
+  const label = L(currentBrand === 'taskdesk' ? 'About Taskdesk' : 'About Dreamshift');
+  const opts = appVersion.aboutDialog(appVersion.readShown(app), brand.brandTitle(currentBrand), label);
+  try {
+    const img = nativeImage.createFromPath(brand.brandIconPath(APP_ROOT, currentBrand, process.platform));
+    if (!img.isEmpty()) opts.icon = img;
+  } catch {}
+  const parent = appVersion.aboutParent(process.platform, win);
+  void (parent ? msgBox(parent, opts) : msgBox(opts)).catch(() => {});
+}
+const aboutItem = () => ({ label: L(currentBrand === 'taskdesk' ? 'About Taskdesk' : 'About Dreamshift'), click: showAbout });
 
 // "Run on your computer" on Windows and Linux (computeragent.cjs): this app is the computer's end of the server's
 // channel while it shows a server. The Mac's local service does this on a Mac (server/macagent.ts).
@@ -2093,7 +2134,7 @@ async function confirmOnComputer({ task, command, kind, purpose, timeoutMs }) {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), timeoutMs);
   const parent = win && !win.isDestroyed() ? win : null;
-  const box = (opts) => (parent ? dialog.showMessageBox(parent, { ...opts, signal: ac.signal }) : dialog.showMessageBox({ ...opts, signal: ac.signal }));
+  const box = (opts) => (parent ? msgBox(parent, { ...opts, signal: ac.signal }) : msgBox({ ...opts, signal: ac.signal }));
   try {
     if (parent) {
       if (parent.isMinimized()) parent.restore();
@@ -2149,7 +2190,7 @@ async function confirmDevice({ title, info, button, signal }) {
     }
     if (Notification.isSupported()) new Notification({ title: L('Dreamshift asks'), body: title }).show();
     const opts = { type: 'question', title: L('Dreamshift asks'), message: title, detail: info, buttons: [button, L('Deny')], defaultId: 1, cancelId: 1, noLink: true, signal };
-    const r = await (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts));
+    const r = await (parent ? msgBox(parent, opts) : msgBox(opts));
     return !signal?.aborted && r.response === 0;
   } catch (err) {
     console.log('[device]', err?.message || err);
@@ -2237,6 +2278,7 @@ function startComputer() {
   cua.start();
   computer = computerAgent.createAgent({
     cua: () => cua?.path() ?? null,
+    cuaFailed: () => cua?.installStatus() ?? null,
     // The app's own command line (Linux; Windows carries none): the import and the kit's steps find it. Only its bin
     // folder: the wrapper there starts the app's Node by its path, and the person's own node/npm stay first.
     kitPath: BUNDLE ? [BUNDLE.bin] : [],
@@ -2316,7 +2358,7 @@ function menu() {
     ...(!MAC ? [] : [{
       label: brand.brandTitle(currentBrand),
       submenu: [
-        role('about', currentBrand === 'taskdesk' ? 'About Taskdesk' : 'About Dreamshift'),
+        aboutItem(),
         { label: L('Update Now ({key})', { key: platform.keyLabel('Shift+U') }), click: () => updateNow() },
         { type: 'separator' },
         ...appItems,
@@ -2425,7 +2467,7 @@ function menu() {
     // Report a Bug (⇧Q, ⌘K): the page's report dialog (web/BugReport.tsx), with a picture of the window (window:capture).
     MAC
       ? { label: L('Help'), role: 'help', submenu: [item('Report a Bug…', 'report-bug', 'Shift+Q', true), item('Keyboard Shortcuts', 'help', '?', true)] }
-      : { label: L('Help'), submenu: [item('Report a Bug…', 'report-bug', 'Shift+Q', true), item('Keyboard Shortcuts', 'help', '?', true), { type: 'separator' }, role('about', currentBrand === 'taskdesk' ? 'About Taskdesk' : 'About Dreamshift')] },
+      : { label: L('Help'), submenu: [item('Report a Bug…', 'report-bug', 'Shift+Q', true), item('Keyboard Shortcuts', 'help', '?', true), { type: 'separator' }, aboutItem()] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -2531,7 +2573,7 @@ async function openProtocol(url) {
     try {
       token = setupClaim.parseToken(url).token;
     } catch (err) {
-      void dialog.showMessageBox(win, { type: 'error', message: L('This setup link does not work'), detail: String(err?.message || err) });
+      void msgBox(win, { type: 'error', message: L('This setup link does not work'), detail: String(err?.message || err) });
       return void openNewServer();
     }
     openSetup(token, { trusted: false });
@@ -2572,7 +2614,7 @@ async function confirmJoin(code, { expect = '', named = false } = {}) {
     return true;
   }
   const current = MESH ? new globalThis.URL(MESH.control || 'https://x').host : server.read(SERVER_FILE) ? new globalThis.URL(URL).host : '';
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await msgBox(win, {
     type: 'question',
     // A short question and button; the server's address stays in the detail, so a strange invite link still shows.
     // `named` (an invite a phone sent, "Connect from my phone"): the server's address in the question itself, since
@@ -2702,7 +2744,7 @@ async function removeSavedServer(id) {
   const saved = server.savedServers(SERVER_FILE, serversOpts());
   const s = saved.list.find((x) => x.id === id);
   if (!s || id === 'local' || joining) return false;
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await msgBox(win, {
     type: 'warning',
     message: L('Remove {name} from this app?', { name: s.name }),
     detail: s.current
@@ -2890,12 +2932,24 @@ function killWatchers() {
     } catch {}
   }
 }
+// Electron frees a Notification nothing references, and its click with it: keep each one with a click action until it is done.
+const shownNotes = new Set();
+function keepNotification(n) {
+  shownNotes.add(n);
+  if (shownNotes.size > 50) shownNotes.delete(shownNotes.values().next().value);
+  const drop = () => shownNotes.delete(n);
+  n.on('click', drop);
+  n.on('failed', drop);
+  // Windows: 'timedOut' moves the toast into Action Center, where it can still be clicked.
+  n.on('close', (e) => { if (e?.reason !== 'timedOut') drop(); });
+}
 function notifyFromServer(id, fresh) {
   if (!Notification.isSupported()) return;
   const item = server.savedServers(SERVER_FILE, serversOpts()).list.find((s) => s.id === id);
   if (!item) return;
   const n = new Notification(watch.notifyText(item.name, fresh, L));
   n.on('click', () => openOnServer(id, fresh[0].id));
+  keepNotification(n);
   n.show();
 }
 /** A click on another server's notification: switch to it, and open the task once its page loads. */
@@ -3032,13 +3086,16 @@ function openSetup(token, { trusted = true, fresh = false, server: made = null, 
         Promise.resolve().then(onReport).catch(() => console.log('[create] could not remove the post-install script'));
       }
     },
-    // A token made or pasted here asks to join at once (the dialog names the server); a linked one waits for a click.
-    onJoin: (code) => {
+    // A token made or pasted here asks to join at once (the dialog names the server; a server this app created joins
+    // without it); a linked one waits for a click.
+    onJoin: (code, joinView) => {
       console.log('[setup] the invite link is there');
       // The install takes a while: someone who went to another window hears that the server is ready.
       if (win && !win.isFocused() && Notification.isSupported()) {
-        const n = new Notification({ title: L('Your Dreamshift server is ready'), body: trusted ? L('Dreamshift asks once, then connects to it.') : L('Open Dreamshift to connect to it.') });
+        const auto = trusted && setupWatch.joinsAtOnce(made, joinView);
+        const n = new Notification({ title: L('Your Dreamshift server is ready'), body: auto ? L('Dreamshift connects to it now.') : trusted ? L('Dreamshift asks once, then connects to it.') : L('Open Dreamshift to connect to it.') });
         n.on('click', () => win?.show());
+        keepNotification(n);
         n.show();
       }
       if (trusted) void setupJoin(code);
@@ -3062,10 +3119,13 @@ async function setupJoin(code) {
   const srv = v.server || {};
   const made = setupModel.made;
   const reported = [srv.ip, srv.meshHost].filter(Boolean).join(' · ');
+  // A server this app created (Create my server) joins without a second question: the person picked it and paid for
+  // it, and a Cancel here would leave them with a server they cannot reach. Only when it reported the provider's IPv4.
+  const auto = setupWatch.joinsAtOnce(made, v);
   const expect = made
     ? L('You created this server at {provider}, and it reported {reported}.', { provider: made.ip ? `${made.providerName} (${made.ip})` : made.providerName, reported })
     : L('Your setup reported this server: {reported}.', { reported });
-  if (!(await confirmJoin(code, { expect }))) {
+  if (!auto && !(await confirmJoin(code, { expect }))) {
     if (setupModel) setupModel = { ...setupModel, joining: false };
     return renderSetup();
   }
@@ -3335,7 +3395,7 @@ function openCreate(preset = {}) {
 async function askCreated(e) {
   const name = cloudCreate.PROVIDERS[e.provider]?.name || e.provider;
   const script = e.scriptId && !e.scriptDropped ? ` ${L('Its setup script “Dreamshift setup …” (it holds a setup token) may still be in your Hostinger account: delete it under VPS › Settings › Post-install scripts.')}` : '';
-  const r = await dialog.showMessageBox(win, {
+  const r = await msgBox(win, {
     type: 'warning',
     buttons: [L('Open {provider}', { provider: name }), L('I deleted it'), L('Cancel')],
     defaultId: 0,
@@ -3345,7 +3405,7 @@ async function askCreated(e) {
   });
   if (r.response === 0 && e.consoleUrl) void shell.openExternal(e.consoleUrl);
   if (r.response === 1) {
-    const sure = await dialog.showMessageBox(win, { type: 'question', buttons: [L('Yes, it is deleted'), L('Cancel')], defaultId: 1, cancelId: 1, message: L('Forget the server {server} at {provider}?', { server: e.name || e.id, provider: name }), detail: L('Only when you deleted it in the console: Dreamshift then stops reminding you of it.') });
+    const sure = await msgBox(win, { type: 'question', buttons: [L('Yes, it is deleted'), L('Cancel')], defaultId: 1, cancelId: 1, message: L('Forget the server {server} at {provider}?', { server: e.name || e.id, provider: name }), detail: L('Only when you deleted it in the console: Dreamshift then stops reminding you of it.') });
     if (sure.response === 0) createdServers.remove(e.provider, e.id);
   }
 }
@@ -3357,16 +3417,14 @@ function createdNotice() {
   if (!win || (!list.length && !pending)) return;
   if (list.length) return void askCreated(list[0]);
   const name = cloudCreate.PROVIDERS[pending.provider].name;
-  void dialog
-    .showMessageBox(win, {
-      type: 'warning',
-      buttons: [L('Open Create my server'), L('Later')],
-      defaultId: 0,
-      cancelId: 1,
-      message: L('A server creation at {provider} did not finish', { provider: name }),
-      detail: L('It may have made a server that {provider} bills. Create my server checks for it first with a {provider} token and never makes a second one; or check {provider}’s console.', { provider: name }),
-    })
-    .then((r) => r.response === 0 && openCreate({ provider: pending.provider }));
+  void msgBox(win, {
+    type: 'warning',
+    buttons: [L('Open Create my server'), L('Later')],
+    defaultId: 0,
+    cancelId: 1,
+    message: L('A server creation at {provider} did not finish', { provider: name }),
+    detail: L('It may have made a server that {provider} bills. Create my server checks for it first with a {provider} token and never makes a second one; or check {provider}’s console.', { provider: name }),
+  }).then((r) => r.response === 0 && openCreate({ provider: pending.provider }));
 }
 
 /** File › Delete This Server at <provider>…: a server this app created; opens the provider's console (no API delete). */
@@ -3382,7 +3440,7 @@ function cloudItems() {
     {
       label: L('Delete This Server at {provider}…', { provider: name }),
       click: async () => {
-        const r = await dialog.showMessageBox(win, {
+        const r = await msgBox(win, {
           type: 'warning',
           buttons: [L('Open {provider}', { provider: name }), L('Cancel')],
           defaultId: 1,
@@ -3518,7 +3576,7 @@ function offerInstall() {
             conflictHandler: (type) => {
               const q = install.conflictQuestion(type);
               if (q === true) return true;
-              const yes = dialog.showMessageBoxSync(installWin, { type: 'question', message: q.message, detail: q.detail, buttons: q.buttons, defaultId: 0, cancelId: 1 }) === 0;
+              const yes = msgBoxSync(installWin, { type: 'question', message: q.message, detail: q.detail, buttons: q.buttons, defaultId: 0, cancelId: 1 }) === 0;
               declined = !yes;
               return yes;
             },
@@ -3724,6 +3782,7 @@ app.whenReady().then(async () => {
         const cmd = LINUX_KIND === 'rpm' ? 'sudo dnf upgrade' : 'sudo apt update && sudo apt upgrade';
         const n = new Notification({ title: L('Dreamshift {version} is out', { version }), body: L("Your system's updates install it ({command}). Click for the release notes.", { command: cmd }) });
         n.on('click', () => void shell.openExternal(page));
+        keepNotification(n);
         n.show();
       },
     });

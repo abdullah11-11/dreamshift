@@ -1,6 +1,6 @@
 // The server's state in a few words: the Server page of the phone apps (iPhone ServerView, Android ServerPage) and
 // the desktop app's Settings › Environments › Connection. One rule, the same cases everywhere (serverinfo.cases.json, run by
-// web/serverinfo.test.ts, ios/TaskdeskTests/ServerInfoTests.swift and Android's ServerInfoTest): change them together.
+// web/serverinfo.test.ts, ios/DreamshiftTests/ServerInfoTests.swift and Android's ServerInfoTest): change them together.
 
 /** What the phone and the web know of a server's updates (GET /api/server-update, the fields the words need). */
 export type UpdateFacts = { installed?: boolean; state?: string; pending?: boolean; auto?: boolean };
@@ -37,6 +37,28 @@ export function behindLabel(b: { commits?: number } | null | undefined): string 
   const n = b?.commits ?? 0;
   if (n <= 0) return null;
   return n === 1 ? tr("{n} change behind", { n }) : tr("{n} changes behind", { n });
+}
+
+/** The Updates row's badge: the update state, and when the server says it is up to date but a newer version of its
+ *  channel is out (the timer has not run yet, or automatic updates are paused), how far it is behind instead. */
+export function updateBadge(f: { update?: UpdateFacts | null; behind?: { commits?: number } | null }): { text: string; tone: Tone } | null {
+  const u = updateLabelEn(f.update);
+  if (u && (u.text === "Up to date" || u.text === "Paused")) {
+    const b = behindLabel(f.behind);
+    if (b) return { text: b, tone: "now" };
+  }
+  return u && { ...u, text: tr(u.text) };
+}
+
+/** Update now only when it has something to do (Settings › Maintenance › Updates): a new version waits for working
+ *  chats, the last update failed, or a newer version of the channel is out. Its label; null: no button (up to date,
+ *  not set up, or an update already runs). */
+export function updateNowLabel(f: { update?: UpdateFacts | null; behind?: { commits?: number } | null }): string | null {
+  const u = f.update;
+  if (!u?.installed || u.pending || u.state === "updating") return null;
+  if (u.state === "waiting") return tr("Update now, chats resume");
+  if (u.state === "failed") return tr("Try again");
+  return (f.behind?.commits ?? 0) > 0 ? tr("Update now") : null;
 }
 
 /** The Settings row's short state: offline first, then an update that needs a look, then far behind, else Connected. */

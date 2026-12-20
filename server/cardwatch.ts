@@ -23,6 +23,7 @@
 //   pages, as with `browser`.
 // Never for a card that asks for a choice or values (options, a form, several pages, a written answer).
 import type { ChatEvent } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type CardWatch = {
   /** A shell command that exits 0 once the step worked. */
@@ -300,13 +301,14 @@ export function commandKey(cmd: string): string {
 
 /** What the agent reads when a watch command passed. */
 export const commandNote = (ask: Pick<AskEv, 'question'>, cmd: string, out: string, who: string) => {
-  const line = out.trim().split('\n').filter(Boolean).pop()?.slice(0, 300);
-  return `[Dreamshift] The card "${ask.question}" is answered by itself: your watch \`${cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd}\` now exits 0${line ? ` (last line: ${line})` : ''}, so ${who} did the step. The card is closed. Check the result and continue.`;
+  const last = out.trim().split('\n').filter(Boolean).pop();
+  const line = last ? clip(last, 300) : undefined;
+  return `[Dreamshift] The card "${ask.question}" is answered by itself: your watch \`${cmd.length > 200 ? `${clip(cmd, 200)}…` : cmd}\` now exits 0${line ? ` (last line: ${line})` : ''}, so ${who} did the step. The card is closed. Check the result and continue.`;
 };
 
 /** What the agent reads when the server browser's sign-in went through. */
 export const browserNote = (ask: Pick<AskEv, 'question'>, tab: { url: string; title?: string }, who: string) =>
-  `[Dreamshift] The card "${ask.question}" is answered by itself: ${who}'s sign-in tab in the server browser left the sign-in pages and now shows ${tab.url}${tab.title ? ` ("${tab.title.slice(0, 120)}")` : ''}. The card is closed. Check in the server browser that the sign-in worked, then continue; if it did not, put the card up again.`;
+  `[Dreamshift] The card "${ask.question}" is answered by itself: ${who}'s sign-in tab in the server browser left the sign-in pages and now shows ${tab.url}${tab.title ? ` ("${clip(tab.title, 120)}")` : ''}. The card is closed. Check in the server browser that the sign-in worked, then continue; if it did not, put the card up again.`;
 
 /** What the agent reads when a derived watch saw the step work. */
 export const derivedNote = (ask: Pick<AskEv, 'question'>, saw: string) =>
@@ -451,6 +453,11 @@ async function checkDerived(d: WatchDeps, taskId: string, ask: WatchedAsk, w: De
       // at all is the same list read with no time (since 0); cannot tell (null) is no missing key.
       const lacking = new Set(mine.filter((n) => row(n)?.keys?.some((k) => d.secretSince?.(taskId, k, 0) === false)));
       const keyed = mine.map(row).find((r) => r && !lacking.has(r.name) && r.keys?.some((k) => stored(k)));
+      // A new key completes only its own step when the card asks for several connectors.
+      if (keyed && ask.commands.length > 1) {
+        const required = connectorCommands(ask.commands);
+        if (required.length > 1 && required.some((n) => row(n)?.state !== 'ok' || lacking.has(n))) return null;
+      }
       if (keyed) return derivedNote(ask, `${who} stored a new key for the connector \`${keyed.name}\` (${list(keyed.keys!.filter((k) => stored(k)))}; Dreamshift saw it in the key store, it did not read the value)`);
       for (const n of mine) {
         const r = row(n);

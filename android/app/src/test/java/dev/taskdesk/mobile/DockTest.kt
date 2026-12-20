@@ -67,6 +67,11 @@ class DockTest {
         assertEquals(d.id, Cards.openDoneOf(listOf(user("a"), d, user("Why X?", asks = true), said("Because.")))?.id)
     }
 
+    @Test fun doneCardClosedByBackToBotsIsNotOpen() {
+        val d = ChatEvent(id(), kind = "done", summary = "Done.", closed = "Back to Bots")
+        assertNull(Cards.openDoneOf(listOf(user("a"), d)))
+    }
+
     @Test fun emptyVoiceDoesNotCloseDoneCard() {
         val d = done()
         assertEquals(d.id, Cards.openDoneOf(listOf(user("a"), d, user("", voice = "empty")))?.id)
@@ -200,6 +205,12 @@ class DockTest {
         assertEquals("Rename user_id in #4512?", Cards.noMarks("**Rename** `user_id` in #4512?"))
         assertEquals("Ship it\nnow", Cards.noMarks("## Ship _it_\n> now"))
         assertEquals("Fixed __init__.py and **kwargs?", Cards.noMarks("Fixed `__init__.py` and `**kwargs`?"))
+        // A link reads as its text, outside inline code (web/headline.test.ts).
+        assertEquals("Merge the PR now?", Cards.noMarks("Merge [the PR](https://example.com/pull/1) now?"))
+        assertEquals("See the docs and [x](y)", Cards.noMarks("See [**the docs**](https://example.com/d) and `[x](y)`"))
+        assertEquals("Renamed user_id and logo.", Cards.firstSentence("Renamed [`user_id`](https://example.com/a) and ![logo](a.png). More."))
+        assertEquals("Rust and **kwargs", Cards.noMarks("[Rust](https://w.org/Rust_(lang)) and [`**kwargs`](u)"))
+        assertEquals("Check [draft\nSee the PR", Cards.noMarks("Check [draft\nSee [the PR](u)"))
     }
 
     @Test fun firstSentence() {
@@ -233,6 +244,24 @@ class DockTest {
                 fold = o["fold"]?.jsonPrimitive?.contentOrNull, opened = opened?.get("id")?.jsonPrimitive?.content, openedAt = opened?.get("n")?.jsonPrimitive?.int ?: 0,
             )
             assertEquals(o["name"]!!.jsonPrimitive.content, o["folded"]!!.jsonPrimitive.boolean, got)
+        }
+        // "line": what every folded card shows (icon, title, the answer on the right), web/dock.ts foldLine.
+        val lines = cases["line"]!!.jsonArray
+        org.junit.Assert.assertTrue(lines.size >= 10)
+        for (c in lines) {
+            val o = c.jsonObject
+            val name = o["name"]!!.jsonPrimitive.content
+            val card = dev.taskdesk.mobile.api.json.decodeFromJsonElement(ChatEvent.serializer(), o["card"]!!)
+            val ans = o["answer"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.jsonObject?.let { a ->
+                Cards.FoldAnswer(a["picked"]!!.jsonArray.map { it.jsonPrimitive.int }, a["note"]?.jsonPrimitive?.content.orEmpty())
+            }
+            val want = o["line"]!!.jsonObject
+            val got = Cards.foldLine(card, ans)
+            assertEquals(name, want["icon"]!!.jsonPrimitive.content, got.icon)
+            assertEquals(name, want["title"]!!.jsonPrimitive.content, got.title)
+            assertEquals(name, want["answer"]?.jsonPrimitive?.content, got.answer)
+            assertEquals(name, want["answerKey"]?.jsonPrimitive?.content, got.answerKey)
+            assertEquals(name, want["n"]?.jsonPrimitive?.int, got.n)
         }
         assertEquals("Done · Shipped the fix.", Cards.foldLineText(ChatEvent("d", kind = "done", summary = "**Shipped** the fix.\n\nMore text.")))
         assertEquals("Which region?", Cards.foldLineText(ask("Which `region`?")))

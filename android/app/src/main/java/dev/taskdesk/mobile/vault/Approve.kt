@@ -32,7 +32,15 @@ data class Note(val ok: Boolean, val text: String, val retryable: Boolean = fals
  * passed, before the calls to Dreamshift: the popup then shows that it is being approved.
  */
 object Approve {
-    private fun time(minutesFromNow: Int) = DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(System.currentTimeMillis() + minutesFromNow * 60_000L))
+    /** The end of an approval made now: "9:30" today, else with its day ("tomorrow 9:30", "Wed 9:30", "8 Dec 9:30"). Your
+     *  computer can be opened for up to 24 h, and "until 9:30" for tomorrow morning read as an approval that was already
+     *  over (web/approval.ts clock, iOS ApproveActions.untilText). */
+    private fun time(minutesFromNow: Int): String {
+        val now = System.currentTimeMillis()
+        val end = now + minutesFromNow * 60_000L
+        return if (dev.taskdesk.mobile.RemindTimes.isToday(end, now)) DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(end))
+        else dev.taskdesk.mobile.RemindTimes.text(end, now)
+    }
     private fun obj(text: String): JsonObject = runCatching { json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap()))
 
     // Protected connectors (server/vault.ts)
@@ -344,7 +352,11 @@ object Approve {
         for ((v, token, slug) in open) {
             try {
                 val (n, failed) = sendList(api, ctx, page.person, slug, v.name, token.getOrThrow())
-                if (failed != null) { ok = false; lines += tr("{vault}: {n} logins, some not read yet ({error})", "vault" to v.name, "n" to n, "error" to failed.take(80)) } else lines += tr("{vault}: {n} logins", "vault" to v.name, "n" to n)
+                // One login says so in the singular, as on the iPhone (ApproveActions.syncLists).
+                if (failed != null) {
+                    ok = false
+                    lines += if (n == 1) tr("{vault}: 1 login, some not read yet ({error})", "vault" to v.name, "error" to failed.take(80)) else tr("{vault}: {n} logins, some not read yet ({error})", "vault" to v.name, "n" to n, "error" to failed.take(80))
+                } else lines += if (n == 1) tr("{vault}: 1 login", "vault" to v.name) else tr("{vault}: {n} logins", "vault" to v.name, "n" to n)
             } catch (e: Exception) {
                 ok = false
                 lines += "${v.name}: ${e.message}"
