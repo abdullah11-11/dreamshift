@@ -8,6 +8,13 @@ final class DockTests: XCTestCase {
         try JSONDecoder().decode(ChatEvent.self, from: Data(json.utf8))
     }
 
+    func testOptionQuestionHintEligibility() throws {
+        struct HintCase: Decodable { var name: String; var card: ChatEvent; var expected: Bool }
+        let url = try XCTUnwrap(Bundle(for: DockTests.self).url(forResource: "option-question-hint.cases", withExtension: "json"))
+        let cases = try JSONDecoder().decode([HintCase].self, from: Data(contentsOf: url))
+        for c in cases { XCTAssertEqual(DockRules.hasOptionQuestions(c.card), c.expected, c.name) }
+    }
+
     func testEmptyVoiceMovesNothingOn() throws {
         let empty = try event(#"{"id":"v","at":2,"kind":"user","text":"","by":"person","mode":"continue","voice":{"id":"w","seconds":1,"state":"empty"}}"#)
         XCTAssertFalse(DockRules.movesOn(empty))

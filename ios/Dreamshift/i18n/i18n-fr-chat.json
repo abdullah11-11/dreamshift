@@ -357,6 +357,7 @@
   "Questions on this card": "Questions sur cette carte",
   "The agent answers…": "L’agent répond…",
   "Ask about this option": "Question sur cette option",
+  "Use ? beside an option to ask without deciding.": "Utilisez le ? à côté d’une option pour poser une question sans décider.",
   "Ask about this next step": "Question sur cette prochaine étape",
   "Asked about {card}. It comes back with the answer.": "Question posée à propos de {card}. La carte reviendra avec la réponse.",
   "Your question is with the agent. The answer shows here; decide the other cards meanwhile.": "Votre question a été transmise à l’agent. La réponse s’affichera ici ; décidez des autres cartes en attendant.",

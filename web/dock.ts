@@ -204,7 +204,7 @@ export const wantsText = (a: CardShape): boolean =>
 
 /** The regular options in an open question or offer have Explain buttons (not reminders or paged questions). */
 export const hasOptionQuestions = (ask: AskEv): boolean =>
-  !ask.more?.length && ask.options.some((o) => o.kind !== 'remind');
+  !ask.proposal && !ask.more?.length && ask.options.some((o) => o.kind !== 'remind');
 
 /** A question mark outside code and links: the message asks something (server asks.ts uses the same rule). */
 export function asksSomething(text: string): boolean {

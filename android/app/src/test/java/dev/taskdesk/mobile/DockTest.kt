@@ -55,6 +55,15 @@ class DockTest {
         assertNull(Cards.dockOf(listOf(user("a"), q, offer), false).proposal)
     }
 
+    @Test fun optionQuestionHintEligibilitySharedCases() {
+        val cases = kotlinx.serialization.json.Json.parseToJsonElement(javaClass.classLoader!!.getResource("option-question-hint.cases.json")!!.readText()).jsonArray
+        for (c in cases) {
+            val o = c.jsonObject
+            val card = dev.taskdesk.mobile.api.json.decodeFromJsonElement(ChatEvent.serializer(), o["card"]!!)
+            assertEquals(o["name"]!!.jsonPrimitive.content, o["expected"]!!.jsonPrimitive.boolean, Cards.hasOptionQuestions(card))
+        }
+    }
+
     @Test fun doneCardStaysThroughSideQuestions() {
         val d = done()
         assertEquals(d.id, Cards.openDoneOf(listOf(user("a"), d))?.id)

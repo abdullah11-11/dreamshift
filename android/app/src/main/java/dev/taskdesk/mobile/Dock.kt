@@ -96,6 +96,10 @@ object Cards {
     fun wantsText(a: ChatEvent): Boolean =
         a.proposal == null && (a.input != null || (a.options.orEmpty().all { it.isRemind } && a.commands.isNullOrEmpty() && a.browser == null))
 
+    /** A question card's regular options have Explain buttons (not reminders or paged questions). */
+    fun hasOptionQuestions(a: ChatEvent): Boolean =
+        a.kind == "ask" && a.proposal == null && a.more.isNullOrEmpty() && a.options.orEmpty().any { !it.isRemind }
+
     /** The reply of Skip on a question card (web Dock.tsx): the agent goes on without an answer. */
     const val SKIPPED = "(skipped)"
 

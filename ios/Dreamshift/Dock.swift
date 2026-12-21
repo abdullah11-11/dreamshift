@@ -397,7 +397,9 @@ struct DockAskCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
-            if multi && !picked.isEmpty {
+            // A multi card's Send is there from the start (greyed out until a tick): the first tick never adds a row and
+            // moves the options, so a quick second tap lands on the option it was meant for, not on "Send 1".
+            if multi {
                 Button {
                     let p = picked
                     picked = []
@@ -405,9 +407,10 @@ struct DockAskCard: View {
                     let replies = p.compactMap { opts[safe: $0] }.filter { !$0.isRemind }.map { $0.reply ?? $0.label }
                     choose(Picks.combine(replies)) { pickMany(p, takeNote()) }
                 } label: {
-                    CardFootLabel(note ? tr("Send {n} + note", ["n": picked.count]) : tr("Send {n}", ["n": picked.count]), icon: "paperplane.fill")
+                    CardFootLabel(picked.isEmpty ? tr("Send") : note ? tr("Send {n} + note", ["n": picked.count]) : tr("Send {n}", ["n": picked.count]), icon: "paperplane.fill")
                 }
-                .cardFoot(primary: true)
+                .cardFoot(primary: !picked.isEmpty)
+                .disabled(picked.isEmpty)
             }
         }
     }
@@ -1447,6 +1450,11 @@ struct FoldedOpenCard: View {
 /// only ("wait"), an Explain, one the agent only answered, or a voice message in which nothing was said (the service
 /// gives it to nobody). The phone's events leave out rewound ones.
 enum DockRules {
+    /// The open question's regular options have Explain buttons; paged questions and reminders do not.
+    static func hasOptionQuestions(_ e: ChatEvent) -> Bool {
+        e.kind == "ask" && e.proposal == nil && !MultiAsk.paged(e) && (e.options ?? []).contains { !$0.isRemind }
+    }
+
     static func movesOn(_ e: ChatEvent) -> Bool {
         e.kind == "user" && (e.handover == true || (e.by != "system" && e.by != "orchestrator")) && e.explain != true && e.asks != true && e.mode != "wait" && e.voice?.state != "empty"
     }

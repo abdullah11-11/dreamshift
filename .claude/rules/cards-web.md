@@ -6,6 +6,7 @@ paths:
   - "web/DecisionLook.tsx"
   - "web/css/decision-look.css"
   - "web/css/option-question-hint.css"
+  - "web/option-question-hint.cases.json"
   - "web/cardfold.cases.json"
   - "web/inbox.ts"
   - "web/md.tsx"
@@ -23,7 +24,7 @@ One look (docs/cards.md "One look for every card"): `DockAsk`, `DockPages`, `Doc
 
 Questions on a card (docs/cards.md "Questions on a card"): "?" next to an option of a question card points the reply box at it (`setCardTarget`, "Question on option n · label"); ↵ sends with `api.explain(…, text)` and the card keeps its buttons and stays open. On a done card's next step "?" does the same ("Question on next step n · label"; ⌥1–9 too); the done card has the decision look too (tag "Done", steps as option rows with a box on the right, the centred foot Start n steps ⌘↵ · Archive E · Question or instructions ⌘I; with nothing ticked the instructions go out as a plain message, a target `send` returning `"message"`); `QuestionThread` shows each option's questions and the agent's answers (`qa` on the event), both while open and inside expanded past `AskCard`/`DoneCard` views on web, iOS and Android. The chat leaves out messages with `cardQ`. On a stack card the "?" and "Question or instructions" (⌘I / Ctrl+I) open no field: they point the reply box at the card (`web/cardtarget.ts`), ↵ sends with `api.stackAsk`, a pick takes the text as `note` on `api.stackPick` (.claude/rules/decision-stack.md); captioned `media` show side by side (`MediaList` `captions`).
 
-The first unfolded question card with option Explain buttons (`hasOptionQuestions` in `web/dock.ts`, shared by `DockAsk` and `Chat`) shows a quiet hint above the reply box, "Use ? beside an option to ask without deciding." Once per device, controlled by the existing Shortcut hints setting (`onExplainHint` in `web/keyhints.ts`); the hint stays until that card leaves or folds. Paged questions and cards with no regular options show none. Next-step offers share the regular `DockAsk` layout and show the hint when they have option questions. The hint does not change sending or Explain's reply-box target.
+The first unfolded question card with option Explain buttons (`Chat` and `hasOptionQuestions` in `web/dock.ts`) shows a quiet hint above the reply box, "Use ? beside an option to ask without deciding." Once per device, controlled by the existing Shortcut hints setting (`onExplainHint` in `web/keyhints.ts`); the hint stays until that card leaves or folds. Paged questions and cards with no regular options show none. Next-step offers share the regular `DockAsk` layout and show the hint when they have option questions. The phone apps use the same eligibility cases (`web/option-question-hint.cases.json`). The hint leaves the card rendering and reply-box target behavior as before.
 
 Replaced `ask_user` cards are never hidden (`server/tools.ts`, `server/store.ts`): they stay folded in the chat with "Replaced by a newer card.". In `web/Chat.tsx`, only the card currently shown in the dock (`dock.asks[0]` or `dock.proposal`, or the active stack) is suppressed in the stream so other open cards remain visible.
 
@@ -32,3 +33,5 @@ Markup inside Markdown text stays inside its message (`web/md.tsx`: messages, re
 See also (notes that name the same files; read them before you change shared rules): `android-app`, `inbox`.
 
 - **Decision stack keys:** S skips a waiting card (`stack-pick` with `option: -1`, decided as "Skipped"; Z opens it again), ← → only move between cards. Text typed for the card in the reply box goes with Skip as the note ("Instructions only"), so the card never comes back like a question; ↵ sends it as a question (`stack-ask`).
+
+A multi-select card's Send is under the options from the start, greyed out until the first tick (web `PicksBar` in `Chat.tsx`, iPhone `DockAskCard`, Android `Cards.kt`; docs/cards.md): the first tick never adds a row and moves the options, so a quick second tap lands on the option it was meant for, not on "Send 1" (ChatScenarioUITests.testAskMultiSelectionAndSend, #6009).

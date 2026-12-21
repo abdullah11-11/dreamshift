@@ -84,7 +84,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +101,7 @@ import dev.taskdesk.mobile.ChatScroll
 import dev.taskdesk.mobile.Cites
 import dev.taskdesk.mobile.Drafts
 import dev.taskdesk.mobile.FileNames
+import dev.taskdesk.mobile.KeyHints
 import dev.taskdesk.mobile.Media
 import dev.taskdesk.mobile.PlanRules
 import dev.taskdesk.mobile.Priority
@@ -832,6 +835,7 @@ fun ChatScreen(
                     commands = commands,
                     onPickCommand = ::pick,
                     dock = dock,
+                    questionHintCardId = dock.ask?.takeIf { !folded && Cards.hasOptionQuestions(it) }?.id,
                     draft = draftBox,
                     onDraft = { next ->
                         val grew = next.length == draft.length + 1
@@ -1484,6 +1488,7 @@ private fun ChatBottomBar(
     commands: List<ChatHistory.Command>?,
     onPickCommand: (ChatHistory.Command) -> Unit,
     dock: dev.taskdesk.mobile.Dock,
+    questionHintCardId: String?,
     draft: DraftBox,
     onDraft: (String) -> Unit,
     files: List<android.net.Uri>,
@@ -1517,6 +1522,7 @@ private fun ChatBottomBar(
             slashError?.let { Text(it, color = p.danger, modifier = Modifier.padding(horizontal = 16.dp)) }
             ChatCommandMenu(ChatHistory.matches(draft.text, commands.orEmpty()), onPickCommand)
         }
+        questionHintCardId?.let { OptionQuestionHint(it) }
         ChatReplyBox(draft) { text -> ReplyBox(
             placeholder = if (cardTarget != null) tr("Your question or instructions for the card…")
             else dock.ask?.let { a -> a.input?.placeholder ?: tr("Answer") } ?: tr("Reply"),
@@ -1537,6 +1543,21 @@ private fun ChatBottomBar(
             modelTrigger = modelTrigger,
         ) }
     }
+}
+
+/** Shown beside the reply box on the first eligible card, and only while that same card stays open. */
+@Composable
+internal fun OptionQuestionHint(cardId: String) {
+    val ctx = LocalContext.current
+    val p = LocalPalette.current
+    var shown by remember(cardId) { mutableStateOf(false) }
+    LaunchedEffect(cardId) { shown = KeyHints.onExplainHint(ctx) }
+    if (shown) Text(
+        tr("Use ? beside an option to ask without deciding."),
+        style = MaterialTheme.typography.bodySmall,
+        color = p.inkMuted,
+        modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 /** The one place the chat's reply box reads its text: a keystroke recomposes this scope and the box, nothing above. */

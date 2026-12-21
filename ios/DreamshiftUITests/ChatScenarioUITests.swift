@@ -273,9 +273,10 @@ final class ChatScenarioUITests: XCTestCase {
     /// option) and send a question from the reply box, confirm card stays open, then pick "Plan A".
     func testAskExplainCardAnswerAndPick() throws {
         let h = try harness()
-        let app = launch(task: "canary-ask-explain", pair: h.pair)
+        let app = launch(task: "canary-ask-explain", pair: h.pair, extra: ["-keyHints", "1", "-keyHints:explain", "0"])
         XCTAssertTrue(findText(app, containing: "EXPLAIN-OK-62").waitForExistence(timeout: 20), "card_answer rendered inside open ask card")
         waitUntilSettled(app)
+        XCTAssertTrue(findText(app, containing: "Use ? beside an option to ask without deciding.").waitForExistence(timeout: 10), "first option question hint visible by the reply box")
         attach(app, "scenario-ask-explain")
 
         // Tap "?" on the first option: the reply box asks about it (its chip "Question on option 1 · …"). Send a

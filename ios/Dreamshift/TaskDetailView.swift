@@ -106,6 +106,7 @@ struct TaskChat: View {
     @State private var cardFold: String?
     @State private var cardOpened: String?
     @State private var cardOpenedAt = 0
+    @State private var explainHintCard: String?
     /// Cards unfolded in the chat. The open card is the chat's last item (one scrolling pane, docs/cards.md §1); once it
     /// is out of sight, a line above the reply box leads back.
     @State private var unfolded: Set<String> = []
@@ -701,6 +702,11 @@ struct TaskChat: View {
                     if isWorking, let s = steps, Plan.shows(s) {
                         StepStrip(plan: s, compact: focused, expand: { focused = false }).padding(.horizontal, 12)
                     }
+                    if let id = optionHintCard, explainHintCard == id {
+                        Text(tr("Use ? beside an option to ask without deciding."))
+                            .font(.caption).foregroundStyle(Palette.inkMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
+                    }
                     composer
                 }
                 .disabled(store.offline)
@@ -712,6 +718,11 @@ struct TaskChat: View {
             // not the reply box: without a priority the stack split the room between the two, the reply box's pill
             // shrank to one line and up to four typed lines ran out of it, over the model chip and behind the keyboard.
             .layoutPriority(1)
+            .onChange(of: optionHintCard, initial: true) { _, id in
+                if explainHintCard != id {
+                    explainHintCard = id.flatMap { KeyHints.claimExplainHint() ? $0 : nil }
+                }
+            }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { layout.insetHeight = $0; updateCardInSight() }
             .animation(.snappy, value: cardInSight)
             .animation(.snappy, value: focused)
@@ -1681,6 +1692,11 @@ struct TaskChat: View {
     private var dockFolded: Bool {
         guard let id = openCardId else { return false }
         return CardFold.folded(card: id, sent: sentAfterCard, fold: cardFold, opened: cardOpened.map { (id: $0, n: cardOpenedAt) })
+    }
+
+    private var optionHintCard: String? {
+        guard !dockFolded, let a = focusedAsk, DockRules.hasOptionQuestions(a) else { return nil }
+        return a.id
     }
 
     /// The open card folded to one row at the end of the chat (FoldedOpenCard): the card's fold icon and title, "Show

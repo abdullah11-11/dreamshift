@@ -60,4 +60,17 @@ final class PhoneKeysTests: XCTestCase {
             }
         }
     }
+
+    func testExplainHintOncePerDevice() throws {
+        let suite = "ExplainHint-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: KeyHints.offKey)
+        XCTAssertFalse(KeyHints.claimExplainHint(defaults))
+        defaults.set(true, forKey: KeyHints.offKey)
+        XCTAssertTrue(KeyHints.claimExplainHint(defaults), "Turning hints off did not consume it")
+        XCTAssertFalse(KeyHints.claimExplainHint(defaults))
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertTrue(KeyHints.claimExplainHint(defaults), "A fresh device sees it by default")
+    }
 }

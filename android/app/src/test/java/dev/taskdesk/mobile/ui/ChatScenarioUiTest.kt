@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import dev.taskdesk.mobile.Attachments
 import dev.taskdesk.mobile.Cards
+import dev.taskdesk.mobile.KeyHints
 import dev.taskdesk.mobile.Media
 import dev.taskdesk.mobile.Pairing
 import dev.taskdesk.mobile.Stacks
@@ -38,11 +40,13 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -180,6 +184,32 @@ class ChatScenarioUiTest {
     }
 
     @Test
+    fun optionQuestionHintShowsOnceAndRespectsShortcutHintsSetting() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefs = ctx.getSharedPreferences("keyhints", 0)
+        prefs.edit().remove("explainSeen").putBoolean("on", false).apply()
+        try {
+            assertFalse(KeyHints.onExplainHint(ctx))
+            assertFalse(prefs.contains("explainSeen"))
+            prefs.edit().putBoolean("on", true).apply()
+
+            val hint = "Use ? beside an option to ask without deciding."
+            var cardId by mutableStateOf("first")
+            compose.setContent { DreamshiftTheme { OptionQuestionHint(cardId) } }
+            compose.onNodeWithText(hint).assertIsDisplayed()
+            assertTrue(prefs.getBoolean("explainSeen", false))
+
+            compose.runOnIdle { cardId = "second" }
+            compose.onNodeWithText(hint).assertDoesNotExist()
+            compose.runOnIdle { cardId = "first" }
+            compose.onNodeWithText(hint).assertDoesNotExist()
+            assertFalse(KeyHints.onExplainHint(ctx))
+        } finally {
+            prefs.edit().remove("on").remove("explainSeen").apply()
+        }
+    }
+
+    @Test
     fun imageInAndFileInAttachmentsRender() {
         val msg = "[image #1] Read image and file.\n\nAttached files (open them with the Read tool):\n- /tmp/canary/red.png (image #1)\n- /tmp/canary/word.txt"
         val (body, files) = Attachments.split(msg)
@@ -242,6 +272,8 @@ class ChatScenarioUiTest {
                 OpenAskCard(ask, noopActions(pick = { _, indices -> picked = indices }))
             }
         }
+        // Send is there before the first tick (greyed out), so a tick never moves the options.
+        compose.onNodeWithText("Send").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("Red").performClick()
         compose.onNodeWithText("Blue").performClick()
         compose.onNodeWithText("Send 2").assertIsDisplayed().performClick()

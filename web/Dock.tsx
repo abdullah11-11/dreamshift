@@ -32,7 +32,7 @@ import {
   usePicks,
   type CardRef,
 } from "./Chat.tsx";
-import { doneSteps, fieldTabTarget, foldLine, hasOptionQuestions, proposalButtons, wantsText, withNoteLabel, type AskEv, type Dock, type DoneEv } from "./dock.ts";
+import { doneSteps, fieldTabTarget, foldLine, proposalButtons, wantsText, withNoteLabel, type AskEv, type Dock, type DoneEv } from "./dock.ts";
 import { approvalGone, clock, isSameDay, openApproval, useMinuteTick } from "./approval.ts";
 import { I } from "./icons.tsx";
 import { VoiceError, VoiceMic, useVoice } from "./Voice.tsx";
@@ -263,7 +263,7 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
       : "";
     return `${hostOf(approval.url)}${until} · ${approval.check ? tr("this card closes by itself once you approved") : tr("tap Approved below when you are done")}`;
   };
-  const rows = ask.commands.length > 0 || !!approval || !!ask.browser || hasOptionQuestions(ask);
+  const rows = ask.commands.length > 0 || !!approval || !!ask.browser || (!paged && opts.length > 0);
   return (
     <div ref={root} className={`dock-card ask decision${approval ? " approval" : ""}`} data-card={ask.id}>
       <div className="dock-body">
@@ -360,7 +360,7 @@ function DockAsk({ p, ask }: { p: DockProps; ask: AskEv }) {
                 </button>
               </div>
             )}
-            {hasOptionQuestions(ask) &&
+            {!paged &&
               opts.map(({ o, i }, k) => (
                 <Fragment key={o.label + i}>
                   <div className={`dock-opt-wrap${picks.picked.includes(k) ? " picked" : ""}`}>

@@ -38,17 +38,11 @@ test('a proposal shows only without open questions; an archived task has no dock
 });
 
 test('the reply hint teaches Explain only on question cards with option Explain buttons', () => {
-  const canExplain = (extra: Record<string, unknown> = {}) => hasOptionQuestions(dockOf([ask('Region?', extra)], true).asks[0]);
-  assert.equal(canExplain(), true);
-  assert.equal(canExplain({ multi: true }), true);
-  assert.equal(canExplain({ input: {} }), true, 'real options are still shown alongside a text field');
-  assert.equal(canExplain({ options: [{ label: 'EU' }, { label: 'Later', kind: 'remind' }] }), true);
-  assert.equal(canExplain({ options: [{ label: 'Later', kind: 'remind' }] }), false);
-  assert.equal(canExplain({ options: [], input: {} }), false);
-  assert.equal(canExplain({ offer: true }), true, 'offers now render the same option controls');
-  assert.equal(canExplain({ offer: true, options: [{ label: 'EU' }] }), true);
-  assert.equal(canExplain({ offer: true, commands: [{ label: 'Inspect', command: 'ls' }] }), true);
-  assert.equal(canExplain({ more: [{ question: 'When?', options: [{ label: 'Today' }] }] }), false);
+  const cases: { name: string; card: ChatEvent; expected: boolean }[] = JSON.parse(fs.readFileSync(new URL('./option-question-hint.cases.json', import.meta.url), 'utf8'));
+  for (const { name, card, expected } of cases) {
+    const dock = dockOf([card], true);
+    assert.equal(!!dock.asks[0] && hasOptionQuestions(dock.asks[0]), expected, name);
+  }
 });
 
 test('a done card closed by Back to Bots is no open card (its button must not stay)', () => {

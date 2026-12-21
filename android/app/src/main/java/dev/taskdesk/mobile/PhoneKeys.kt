@@ -120,6 +120,7 @@ object KeyHints {
 
     // This device's switch and state (SharedPreferences "keyhints").
     private const val ON = "on"
+    private const val EXPLAIN_SEEN = "explainSeen"
     private var onFlow: MutableStateFlow<Boolean>? = null
     /** The hint on screen: (key, what it does), for 2.6 s. */
     val shown = MutableStateFlow<Pair<String, String>?>(null)
@@ -129,6 +130,15 @@ object KeyHints {
     fun setOn(context: Context, on: Boolean) {
         (on(context) as MutableStateFlow).value = on
         prefs(context).edit().putBoolean(ON, on).apply()
+    }
+
+    /** The reply-box hint for the first question with option Explain buttons, even without a hardware keyboard. */
+    @Synchronized
+    fun onExplainHint(context: Context): Boolean {
+        val p = prefs(context)
+        if (!p.getBoolean(ON, true) || p.getBoolean(EXPLAIN_SEEN, false)) return false
+        p.edit().putBoolean(EXPLAIN_SEEN, true).apply()
+        return true
     }
 
     /** A tap on a main action (a hint id): with a keyboard connected its key may show. */

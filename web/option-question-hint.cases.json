@@ -1,0 +1,13 @@
+[
+  { "name": "single choice", "card": { "id": "q1", "at": 1, "kind": "ask", "question": "Region?", "options": [{ "label": "EU" }, { "label": "US" }], "links": [], "commands": [] }, "expected": true },
+  { "name": "multi choice", "card": { "id": "q2", "at": 1, "kind": "ask", "question": "Region?", "options": [{ "label": "EU" }, { "label": "US" }], "links": [], "commands": [], "multi": true }, "expected": true },
+  { "name": "one option and a text input", "card": { "id": "q3", "at": 1, "kind": "ask", "question": "Region?", "options": [{ "label": "EU" }], "links": [], "commands": [], "input": { "placeholder": "Another region" } }, "expected": true },
+  { "name": "option and reminder", "card": { "id": "q4", "at": 1, "kind": "ask", "question": "Region?", "options": [{ "label": "EU" }, { "label": "Later", "kind": "remind", "at": "+1d" }], "links": [], "commands": [] }, "expected": true },
+  { "name": "reminder only", "card": { "id": "q5", "at": 1, "kind": "ask", "question": "Region?", "options": [{ "label": "Later", "kind": "remind", "at": "+1d" }], "links": [], "commands": [] }, "expected": false },
+  { "name": "text only", "card": { "id": "q6", "at": 1, "kind": "ask", "question": "Region?", "options": [], "links": [], "commands": [], "input": { "placeholder": "Region" } }, "expected": false },
+  { "name": "next-step offer", "card": { "id": "q7", "at": 1, "kind": "ask", "question": "Continue?", "options": [{ "label": "Yes" }, { "label": "Not now" }], "links": [], "commands": [], "offer": true }, "expected": true },
+  { "name": "single-option offer", "card": { "id": "q8", "at": 1, "kind": "ask", "question": "Continue?", "options": [{ "label": "Yes" }], "links": [], "commands": [], "offer": true }, "expected": true },
+  { "name": "offer and command", "card": { "id": "q9", "at": 1, "kind": "ask", "question": "Continue?", "options": [{ "label": "Yes" }, { "label": "Not now" }], "links": [], "commands": [{ "label": "Inspect", "command": "ls" }], "offer": true }, "expected": true },
+  { "name": "paged questions", "card": { "id": "q10", "at": 1, "kind": "ask", "question": "Region?", "options": [{ "label": "EU" }, { "label": "US" }], "links": [], "commands": [], "more": [{ "question": "When?", "options": [{ "label": "Today" }] }] }, "expected": false },
+  { "name": "Dreamshift proposal", "card": { "id": "q11", "at": 1, "kind": "ask", "question": "Merge chats?", "options": [{ "label": "Merge" }, { "label": "Cancel" }], "links": [], "commands": [], "proposal": { "kind": "merge" } }, "expected": false }
+]

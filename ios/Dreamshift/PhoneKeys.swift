@@ -63,6 +63,7 @@ enum PhoneKeys {
 enum KeyHints {
     static let offKey = "keyHints"
     static let stateKey = "keyHints:state"
+    private static let explainHintKey = "keyHints:explain"
     static let gap = 5 * 60_000.0, same = 24 * 3_600_000.0, shows = 5, learned = 3
     /// The key and what it does, per hint (HINTS in web/keyhints.ts).
     static let hints: [String: (key: String, say: String)] = [
@@ -72,6 +73,13 @@ enum KeyHints {
 
     struct Per: Codable, Equatable { var shown = 0; var last: Double?; var used = 0 }
     struct State: Codable, Equatable { var last: Double?; var per: [String: Per] = [:] }
+
+    /// Once on this device when the first question card offers Explain, independent of keyboard shortcuts.
+    static func claimExplainHint(_ defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: offKey) as? Bool ?? true, !defaults.bool(forKey: explainHintKey) else { return false }
+        defaults.set(true, forKey: explainHintKey)
+        return true
+    }
 
     /// A tap on `id`: true when its hint shows now (and counts it).
     static func tap(_ st: inout State, _ id: String, now: Double) -> Bool {
